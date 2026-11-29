@@ -55,16 +55,26 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
 - **Rationale:** Neither `firebase` emulator tooling nor `firebase-tools` ships in the `apps/web` static bundle or `apps/api` runtime.
 - **Review Date:** `2026-12-29` (30 days from `2026-11-29`), alongside Dependabot alerts.
 
-## ADR-008: Render Hosting & API Deployment Topology (P0.5)
+## ADR-008: Render API Hosting & Firebase Separation (P0.5; partially superseded by ADR-009)
 
-- **Context:** Consolidate web static hosting and privileged API hosting on Render while restricting Firebase to backend Auth, Firestore, App Check, and FCM.
-- **Decision:** Supersedes Firebase Hosting in [ARCHITECTURE.md](ARCHITECTURE.md):
-  - `apps/web` deploys as a **Render Static Site** (`cyberscout-web`) with SPA fallback rewrite (`/* -> /index.html`), strict no-nonce CSP + security headers, and immutable asset / `no-cache` HTML/SW caching headers. Firebase Hosting config is removed.
+- **Context:** Consolidate Flask privileged API hosting on Render while keeping workers on GitHub Actions and restricting Firebase to backend services.
+- **Decision:**
   - `apps/api` deploys as a **Render Web Service** (`cyberscout-api`, Free plan, `singapore` region, Python `3.12.10`, `gunicorn --workers 1 --threads 4 --timeout 60`), behind `ProxyFix` (1 hop), CORS locked to `ALLOWED_ORIGIN`, structured stdout JSON logging with secret redaction, and fail-closed startup secret checks.
-  - Both Render services deploy via root [render.yaml](../render.yaml) with `autoDeployTrigger: checksPass`.
   - Background workers remain exclusively on GitHub Actions (no Render cron/workers).
-  - Firebase ships **only** Firestore rules and indexes via `firebase deploy --only firestore` in `.github/workflows/deploy-firebase.yml`.
   - Outbound email uses HTTPS provider APIs (Brevo, Mailjet, Resend) only; no SMTP fallback is supported.
+  - *(Static SPA hosting on Render from initial P0.5 was superseded by ADR-009.)*
+
+## ADR-009: Move Static SPA to Firebase Hosting (P0.6; partially supersedes ADR-008)
+
+- **Context:** Render's Hobby workspace pools **5 GB/month** outbound bandwidth across all services and suspends free services on exhaustion when no payment method is attached. Static-site asset traffic must not be able to take down `cyberscout-api`.
+- **Decision:**
+  - Move `apps/web` back to **Firebase Hosting (Spark, free)** (~360 MB/day transfer, 10 GB storage) configured in root [firebase.json](../firebase.json) with SPA fallback rewrite (`** -> /index.html`), strict no-nonce CSP + security headers, immutable `/assets/**` cache headers, and `no-cache` for `/` / `/index.html` / `/firebase-messaging-sw.js`.
+  - Remove the static site service from [render.yaml](../render.yaml); Render hosts **only** `cyberscout-api`.
+  - Derive both `VITE_API_BASE_URL` and `firebase.json` CSP `connect-src` from a single canonical source ([deployment.config.json](../deployment.config.json) / `API_ORIGIN` via `scripts/sync_api_origin.py`).
+  - Enforce an initial JS gzipped bundle budget of `<= 250 KB` in CI (`scripts/check_bundle_budget.py`).
+  - Set `ALLOWED_ORIGIN` on `cyberscout-api` to an explicit comma-separated allowlist (`https://<project>.web.app` and, if used, `https://<project>.firebaseapp.com`; never `*`).
+  - Replace always-on 24/7 UptimeRobot keep-warm pings at launch with on-demand / active-campaign warm pings (`mail-dispatch.yml` curls `/health/live` before sending and every 10 min while a campaign is active), and ensure `/u/<token>` and `/webhooks/<provider>` are fast, idempotent, and cold-start tolerant.
+  - `.github/workflows/deploy-firebase.yml` deploys `hosting,firestore` using the `dev` alias (`cyberscout-dev`) until P6.
 
 ## ADR-010: Dependabot Grouping and Major-Upgrade Pinning
 

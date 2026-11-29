@@ -6,9 +6,9 @@ Living threat model updated alongside every phase. Controls marked `(P0)` are ac
 
 | Boundary | Untrusted Input | Primary Control |
 | --- | --- | --- |
-| Browser -> Render Static Site | Static SPA assets, headers, CSP | Strict no-nonce CSP (`script-src 'self'`, `style-src 'self'`, `frame-ancestors 'none'`), HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy` in `render.yaml` `(P0.5)` |
+| Browser -> Firebase Hosting | Static SPA assets, headers, CSP | Strict no-nonce CSP (`script-src 'self'`, `style-src 'self'`, `connect-src` synced from single `API_ORIGIN`, `frame-ancestors 'none'`), HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy` in `firebase.json` `(P0.6)` |
 | Browser -> Firestore | User profile/saved/notification writes | Firestore Security Rules (`firebase/firestore.rules`) `(P0)`; App Check `(P1)` |
-| Browser -> Privileged Flask API | Admin auth, destructive actions, `/me/*` | Firebase ID token + TOTP + 15-min in-memory bearer token + `ProxyFix` (1 hop) + exact `ALLOWED_ORIGIN` CORS `(P0.5/P1)` |
+| Browser -> Privileged Flask API | Admin auth, destructive actions, `/me/*` | Firebase ID token + TOTP + 15-min in-memory bearer token + `ProxyFix` (1 hop) + explicit multi-origin `ALLOWED_ORIGIN` CORS `(P0.5/P0.6/P1)` |
 | Render API Boot -> Runtime Config | Env vars, Secret Files | Fail-closed boot check rejecting missing, short (<32 chars), or default secrets and wildcard CORS `(P0.5)` |
 | Webhooks / Unsubscribe -> API | Provider callbacks, `/u/<token>` | Provider HMAC/signature verification `(P4)`, signed HMAC unsubscribe token `(P4)` |
 | Workers -> External Web / APIs | Scraped HTML/markdown, redirects, DNS | Single SSRF guard (DNS resolve, private/metadata IP block, IP pin, max 3 redirects) `(P2)` |
