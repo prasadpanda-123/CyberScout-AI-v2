@@ -1,0 +1,176 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/opportunity.schema.json",
+  "title": "Opportunity",
+  "description": "Published or promoted cybersecurity opportunity stored in opportunities/{oppId}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "oppId",
+    "title",
+    "category",
+    "provider",
+    "url",
+    "lifecycle",
+    "published",
+    "verifiedFree",
+    "score",
+    "scoreBreakdown",
+    "priorityLabel",
+    "qualityStatus",
+    "linkHealth",
+    "lastSeenAt",
+    "schemaVersion"
+  ],
+  "properties": {
+    "oppId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Deterministic SHA-256 hex digest of canonical URL."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "category": {
+      "type": "string",
+      "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
+    "deadline": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "lifecycle": {
+      "type": "string",
+      "enum": ["active", "closing_soon", "expired", "archived"]
+    },
+    "published": {
+      "type": "boolean",
+      "description": "Explicit visibility flag controlled only by Publish/demotion/hide/expiry."
+    },
+    "verifiedFree": {
+      "$ref": "#/definitions/VerifiedFreeRecord"
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "scoreBreakdown": {
+      "$ref": "#/definitions/ScoreBreakdown"
+    },
+    "priorityLabel": {
+      "type": "string",
+      "enum": ["Critical", "High", "Medium", "Low"]
+    },
+    "qualityStatus": {
+      "type": "string",
+      "enum": ["approved", "quarantined", "demoted", "hidden"]
+    },
+    "linkHealth": {
+      "$ref": "#/definitions/LinkHealth"
+    },
+    "rawRef": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "lastSeenAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
+  },
+  "definitions": {
+    "EvidenceItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["quote", "offset", "pageHash"],
+      "properties": {
+        "quote": { "type": "string", "minLength": 1 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "pageHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "VerifiedFreeRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "evidence", "checkedAt"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["verified_free", "conditional_free", "paid", "unknown"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/EvidenceItem" }
+        },
+        "checkedAt": { "type": "string", "format": "date-time" },
+        "reason": { "type": "string" }
+      }
+    },
+    "ScoreBreakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "topicMatch",
+        "providerReputation",
+        "deadlineUrgency",
+        "quality",
+        "evidenceConfidence"
+      ],
+      "properties": {
+        "topicMatch": { "type": "number", "minimum": 0, "maximum": 30 },
+        "providerReputation": { "type": "number", "minimum": 0, "maximum": 25 },
+        "deadlineUrgency": { "type": "number", "minimum": 0, "maximum": 20 },
+        "quality": { "type": "number", "minimum": 0, "maximum": 15 },
+        "evidenceConfidence": { "type": "number", "minimum": 0, "maximum": 10 }
+      }
+    },
+    "LinkHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "consecutiveFailures", "checkedAt"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ok", "degraded", "broken"]
+        },
+        "consecutiveFailures": { "type": "integer", "minimum": 0 },
+        "httpStatus": { "type": ["integer", "null"] },
+        "checkedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "cyberscout-ai-v2",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "workspaces": [
+    "apps/web",
+    "packages/schemas",
+    "tests/rules"
+  ],
+  "scripts": {
+    "schemas:ts": "npm run codegen --workspace=packages/schemas",
+    "schemas:ts:check": "npm run codegen:check --workspace=packages/schemas",
+    "lint": "npm run lint --workspace=apps/web",
+    "typecheck": "npm run typecheck --workspace=apps/web",
+    "build": "npm run build --workspace=apps/web",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-cyberscout \"npm test --workspace=tests/rules\""
+  },
+  "devDependencies": {
+    "firebase-tools": "^15.37.0"
+  }
+}

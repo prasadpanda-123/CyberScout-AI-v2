@@ -1,0 +1,99 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/candidate.schema.json",
+  "title": "Candidate",
+  "description": "Pipeline candidate document stored at candidates/{id}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "url", "sourceId", "state", "retries", "schemaVersion"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "url": {
+      "type": "string",
+      "format": "uri"
+    },
+    "sourceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "DISCOVERED",
+        "EXTRACTED",
+        "CLASSIFIED",
+        "APPROVED",
+        "REJECTED",
+        "QUARANTINED",
+        "PROMOTED",
+        "FAILED"
+      ]
+    },
+    "markdownHash": {
+      "type": ["string", "null"],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "classification": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["title", "category", "provider"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "category": {
+          "type": "string",
+          "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+        },
+        "provider": { "type": "string", "minLength": 1 },
+        "deadline": { "type": ["string", "null"], "format": "date-time" },
+        "summary": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "verification": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["rule", "evidence"],
+      "properties": {
+        "rule": { "type": "string", "minLength": 1 },
+        "reason": { "type": ["string", "null"] },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["quote", "offset", "pageHash"],
+            "properties": {
+              "quote": { "type": "string", "minLength": 1 },
+              "offset": { "type": "integer", "minimum": 0 },
+              "pageHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+            }
+          }
+        }
+      }
+    },
+    "retries": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lastError": {
+      "type": ["string", "null"]
+    },
+    "lease": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["holder", "expiresAt"],
+      "properties": {
+        "holder": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
+  }
+}

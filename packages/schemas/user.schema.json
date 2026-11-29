@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/user.schema.json",
+  "title": "UserProfile",
+  "description": "User profile document stored at users/{uid}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["email", "role", "status", "consent", "createdAt", "schemaVersion"],
+  "properties": {
+    "email": {
+      "type": "string",
+      "format": "email"
+    },
+    "displayName": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "role": {
+      "type": "string",
+      "enum": ["viewer"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "disabled"]
+    },
+    "consent": {
+      "$ref": "#/definitions/UserConsent"
+    },
+    "prefs": {
+      "$ref": "#/definitions/UserPreferences"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
+  },
+  "definitions": {
+    "UserConsent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["announcements", "digest", "at"],
+      "properties": {
+        "announcements": { "type": "boolean" },
+        "digest": { "type": "boolean" },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "UserPreferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+          }
+        },
+        "keywords": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 }
+        },
+        "digestFreq": {
+          "type": "string",
+          "enum": ["weekly", "daily", "none"]
+        },
+        "push": { "type": "boolean" }
+      }
+    }
+  }
+}

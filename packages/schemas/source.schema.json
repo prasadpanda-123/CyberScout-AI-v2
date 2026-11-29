@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/source.schema.json",
+  "title": "SourceConfig",
+  "description": "Discovery source configuration and health summary at sources/{id}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "type",
+    "enabled",
+    "robotsOk",
+    "successRate",
+    "schemaVersion"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "type": {
+      "type": "string",
+      "enum": [
+        "github",
+        "ctftime",
+        "rss",
+        "gsoc",
+        "devpost",
+        "mslearn",
+        "outreachy",
+        "youtube",
+        "tavily"
+      ]
+    },
+    "enabled": { "type": "boolean" },
+    "robotsOk": { "type": "boolean" },
+    "successRate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "consecutiveFailureDays": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "lastError": {
+      "type": ["string", "null"]
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
+  }
+}

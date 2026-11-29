@@ -1,0 +1,13 @@
+{
+  "name": "@cyberscout/schemas",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "codegen": "node codegen_ts.mjs",
+    "codegen:check": "node codegen_ts.mjs --check"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "^15.0.4"
+  }
+}

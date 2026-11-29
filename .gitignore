@@ -1,0 +1,40 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# Node / Web
+node_modules/
+apps/web/dist/
+.vite/
+*.tsbuildinfo
+
+# Firebase / Emulators
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+pubsub-debug.log
+emulator-data/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*service-account*.json
+*.pem
+*.key
+*.age
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

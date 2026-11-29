@@ -1,0 +1,99 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/campaign.schema.json",
+  "title": "Campaign",
+  "description": "Email campaign document stored at campaigns/{id}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "messageClass",
+    "subject",
+    "bodyRef",
+    "segment",
+    "status",
+    "counts",
+    "approvals",
+    "schemaVersion"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "messageClass": {
+      "type": "string",
+      "enum": ["P0", "P1", "P2", "P3"]
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "bodyRef": {
+      "type": "string",
+      "minLength": 1
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["all_users", "all_admins", "everyone", "category", "custom"]
+        },
+        "categories": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "uids": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "approved",
+        "scheduled",
+        "sending",
+        "paused_quota",
+        "done",
+        "cancelled"
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queued", "sent", "failed", "bounced", "unsubscribed"],
+      "properties": {
+        "queued": { "type": "integer", "minimum": 0 },
+        "sent": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "bounced": { "type": "integer", "minimum": 0 },
+        "unsubscribed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["uid", "at"],
+        "properties": {
+          "uid": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
+  }
+}

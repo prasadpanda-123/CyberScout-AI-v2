@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=75.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cyberscout-v2"
+version = "0.1.0"
+description = "CyberScout AI v2 monorepo Python packages (privileged API, workers, schemas)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "flask>=3.1,<4.0",
+  "pydantic[email]>=2.10,<3.0",
+  "firebase-admin>=6.6,<8.0",
+  "jsonschema>=4.23,<5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<10.0",
+  "ruff>=0.9,<1.0",
+  "mypy>=1.14,<2.0",
+  "datamodel-code-generator>=0.26,<1.0",
+  "pip-audit>=2.7,<3.0",
+  "types-jsonschema>=4.23,<5.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["apps*", "workers*", "packages*", "migrations*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = ["packages/schemas/generated/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "."
+packages = ["apps.api", "workers", "packages.schemas"]
+exclude = ["^packages/schemas/generated/"]
+
+[[tool.mypy.overrides]]
+module = ["firebase_admin.*", "google.cloud.*", "google.auth.*", "google.api_core.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests/api", "tests/workers"]
+addopts = "-q"

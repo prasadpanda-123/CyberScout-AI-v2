@@ -1,0 +1,26 @@
+/* eslint-disable */
+/**
+ * AUTO-GENERATED from packages/schemas/*.schema.json.
+ * Do not edit manually. Run `npm run schemas:ts` to regenerate.
+ */
+
+/**
+ * Pipeline execution telemetry document stored at runs/{id}.
+ */
+export interface PipelineRun {
+  id: string;
+  trigger: 'cron' | 'manual' | 'reverify';
+  startedAt: string;
+  finishedAt?: string | null;
+  stages: {
+    [k: string]: {
+      processed: number;
+      succeeded: number;
+      failed: number;
+      durationMs: number;
+      errors?: string[];
+    };
+  };
+  status: 'running' | 'succeeded' | 'failed' | 'partial';
+  schemaVersion: number;
+}

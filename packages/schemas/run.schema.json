@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/run.schema.json",
+  "title": "PipelineRun",
+  "description": "Pipeline execution telemetry document stored at runs/{id}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "trigger", "startedAt", "stages", "status", "schemaVersion"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "trigger": {
+      "type": "string",
+      "enum": ["cron", "manual", "reverify"]
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finishedAt": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "stages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["processed", "succeeded", "failed", "durationMs"],
+        "properties": {
+          "processed": { "type": "integer", "minimum": 0 },
+          "succeeded": { "type": "integer", "minimum": 0 },
+          "failed": { "type": "integer", "minimum": 0 },
+          "durationMs": { "type": "integer", "minimum": 0 },
+          "errors": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["running", "succeeded", "failed", "partial"]
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
+  }
+}
