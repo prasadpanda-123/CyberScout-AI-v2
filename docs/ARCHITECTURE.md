@@ -13,8 +13,8 @@ The v2 design keeps what was excellent in v1 (zero-trust verification, identity 
 | D1 | Firestore + Firebase Auth on the free Spark plan | Meets the zero-budget constraint. Cloud Functions and default Cloud Storage need the paid Blaze plan, so v2 uses neither. |
 | D2 | Pipeline and email dispatch run as GitHub Actions workers (Python), not inside the web server | Removes threads/OOM risk (v1 Finding 1) and the Google Apps Script keep-alive (Finding 4). Free for public repos. |
 | D3 | Users talk to Firestore directly through Security Rules; Flask shrinks to a small privileged API (admin, webhooks, unsubscribe, account export/delete) | Most traffic never touches the sleeping Render container. Replaces PostgreSQL RLS. |
-| D4 | One React SPA on Firebase Hosting; Jinja2 legacy UI deleted | Fixes Finding 2. |
-| D5 | Admin sessions are short-lived bearer tokens held in memory, with TOTP step-up | Hosting and Render are different origins, so cookies would be cross-site. Bearer tokens also remove CSRF as a class. |
+| D4 | One React SPA on Render Static Site; Jinja2 legacy UI deleted | Fixes Finding 2 and consolidates hosting with the API platform (ADR-008). |
+| D5 | Admin sessions are short-lived bearer tokens held in memory, with TOTP step-up | Render Static Site and API are separate origins, so cookies would be cross-site. Bearer tokens also remove CSRF as a class. |
 | D6 | Email is a queue-based system: campaigns, sharded recipients, quota-aware multi-provider dispatcher, suppression list, one-click unsubscribe | Delivers to all users and admins within free-tier sending caps, safely and resumably. |
 | D7 | Free-only verification becomes evidence-based 'Verified Free' with date and quote, re-checked every 14 days | A literal 100% guarantee is not achievable; evidence plus freshness is honest and defensible. |
 | D8 | Firebase Emulator Suite for dev and CI | Free, fast tests of rules and workers with no cloud cost. |
@@ -26,7 +26,8 @@ The v2 design keeps what was excellent in v1 (zero-trust verification, identity 
 | Firestore reads/writes/deletes | about 50k / 20k / 20k per day, 1 GiB storage | Snapshot shards, client caching, sharded recipient lists (sections 5, 8, 11) |
 | Cloud Functions, default Storage bucket | Blaze only | Workers on GitHub Actions; raw payloads kept compressed in a private data repo |
 | GitHub Actions | Unlimited on public repos; about 2,000 min/month if private. Scheduled runs pause after 60 days of repo inactivity | Keep the repo public (open source anyway) and add a monthly heartbeat commit |
-| Render free web service | Sleeps after 15 min idle, 512 MB RAM | Only admin and webhook traffic hits it; UptimeRobot free ping keeps it warm |
+| Render free web service | Sleeps after 15 min idle (~1 min cold start), 512 MB RAM, 750 free instance hours/workspace/month | Only admin and webhook traffic hits it; UptimeRobot free ping on `/health/live` keeps it warm |
+| Render static site | Global CDN free; 5 GB/month Hobby workspace outbound bandwidth limit | Immutable asset cache headers, compact snapshots, client IndexedDB caching |
 | Email providers | Brevo about 300/day, Resend about 100/day, Mailjet about 200/day (verify) | Roughly 400 to 600 emails/day total: drives the digest frequency policy in section 8 |
 | Firebase Auth | Email/password and Google sign-in free; email verification and reset mails sent by Firebase free | No SMS, no Identity Platform MFA (paid) |
 
@@ -57,11 +58,11 @@ Growth triggers (move to Blaze with a hard budget alert): more than 2k daily act
 ## 4. Target Architecture
 
 ```
- Browser (React SPA, Firebase Hosting)
+ Browser (React SPA, Render Static Site)
    |-- Firebase Auth (users)                       Rules-protected direct access
    |-- Firestore client SDK ---------------------> users/{uid}, saved, prefs, notifications,
    |                                               feed_snapshots (public read)
-   |-- HTTPS bearer token ----> Flask API (Render free)  [admin, webhooks, unsubscribe, /me/export, /me/delete]
+   |-- HTTPS bearer token ----> Flask API (Render free, Singapore)  [admin, webhooks, unsubscribe, /me/export, /me/delete]
                                   |-- Firebase Admin SDK --> Firestore (full access, server-side)
                                   |-- workflow_dispatch ---> GitHub Actions
 
@@ -76,7 +77,7 @@ Growth triggers (move to Blaze with a hard budget alert): more than 2k daily act
 
 | Tier | Runs on | Owns |
 | --- | --- | --- |
-| Web | Firebase Hosting | UI, client caching, search, preference center |
+| Web | Render Static Site | UI, client caching, search, preference center |
 | Identity | Firebase Auth | Passwords (scrypt), Google sign-in, email verification, reset |
 | Data | Firestore | All state; Security Rules for client access |
 | Privileged API | Flask on Render | Admin actions, TOTP, audit logging (server-side only via the shared audit library), webhooks, unsubscribe |
@@ -170,10 +171,10 @@ Every rule has a unit test in the emulator (read other user's doc, escalate role
 ### 6.4 Other Controls
 
 - **App Check** (reCAPTCHA v3, free) on Firestore and Auth to stop abuse of the public Firebase API key.
-- **CSP**: nonce/hash for scripts and styles, no `unsafe-inline`; Hosting serves the headers (HSTS, nosniff, frame-ancestors none, Permissions-Policy). CORS on Flask allows only the Hosting origin.
+- **CSP**: strict no-nonce policy (`default-src 'self'`, `script-src 'self'`, `style-src 'self'`, no `unsafe-inline`, `frame-ancestors 'none'`); Render Static Site (`render.yaml`) serves CSP, HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and caching headers. CORS on Flask allows only `ALLOWED_ORIGIN` (no wildcard).
 - **Audit chain**: `hash = SHA256(prevHash + canonical_json(entry))`. Written server-side only via the shared audit library (`workers/shared/audit`), serialized by a Firestore transaction on `audit_head`, and verified by an admin button and a nightly job. The head hash is committed to `cyberscout-data` daily (external anchor).
-- **Secrets**: GitHub Actions secrets and Render env vars only. Separate service accounts for API and workers, rotated every 90 days. Never in logs (redaction filter).
-- **Email safety**: templates rendered in a sandboxed Jinja2 environment, admin HTML sanitized with an allowlist, CR/LF stripped from subjects and headers, unsubscribe links HMAC-signed with no open redirects.
+- **Secrets**: GitHub Actions secrets and Render env vars / Secret Files (`/etc/secrets/...`) only. Separate service accounts for API and workers, rotated every 90 days. API fails closed on missing/weak secrets at boot. Never in logs (JSON logger redaction filter).
+- **Email safety**: HTTPS provider APIs only (Brevo, Mailjet, Resend; no SMTP fallback). Templates rendered in a sandboxed Jinja2 environment, admin HTML sanitized with an allowlist, CR/LF stripped from subjects and headers, unsubscribe links HMAC-signed with no open redirects.
 - **Enumeration**: password reset and login return generic errors; Firebase handles user throttling.
 - **Outbound fetch guard** (shared library): http/https only, DNS resolve then block private, link-local and metadata ranges (169.254.0.0/16, RFC 1918, loopback), pin the resolved IP, re-validate each redirect (max 3), cap size and time, no cookies.
 
@@ -257,6 +258,7 @@ Firebase Auth sends verification and password-reset emails itself, free, so they
 
 ### 8.3 Dispatcher Behaviour
 
+- **Transport**: HTTPS provider APIs only (Brevo, Mailjet, Resend); no SMTP fallback.
 - **Provider chain**: Brevo, then Mailjet, then Resend (configurable). Each has a daily counter in `mail_quota` and a reserve (P0 keeps 20% of the daily total).
 - **Priority and fairness**: P0 first, then P1, P2, P3; inside a class, oldest campaign first.
 - **Quota exhausted**: campaign becomes `paused_quota` and resumes automatically at the next reset. The admin UI shows 'about N days to complete', computed as recipients divided by daily capacity.
@@ -331,14 +333,14 @@ All admin endpoints validate input with schemas, enforce role, write an audit en
 - **Observability**: JSON logs with run and correlation IDs; `runs` documents hold stage metrics; admin health tiles show last run, quota burn, quarantine backlog, dead-letter count, bounce rate.
 - **Alerts** (email to admins plus push): pipeline failure, any stage error rate above 20%, Firestore reads above 80%, mail quota above 80%, bounce rate above 5%, five failed admin logins in 10 minutes, audit chain break, source failing 3 days in a row.
 - **Backups**: nightly Admin SDK export to gzipped JSONL, encrypted with `age`, pushed to the private `cyberscout-backups` repo. Retention: 30 daily and 12 weekly. Monthly restore drill into the emulator. Managed Firestore exports and PITR need Blaze, so this replaces them.
-- **Uptime**: UptimeRobot free monitor on `/health/ready` every 5 minutes.
+- **Uptime**: UptimeRobot free monitor on `/health/live` every 5 minutes (instant check); `/health/ready` checks Firestore connectivity for Render deploy readiness.
 - **Runbooks** in `/docs/runbooks`: key rotation, provider outage, quota breach, suspected admin compromise (revoke sessions, rotate service accounts, verify audit chain), restore from backup.
 
 ## 13. Testing, CI/CD, Environments
 
-- Projects: `cyberscout-dev` and `cyberscout-prod` (both Spark). Local development on the Firebase Emulator Suite (Auth, Firestore, Hosting).
-- CI (GitHub Actions): lint, type-check, unit tests, **Security Rules tests**, worker tests against the emulator, golden-set verification gate, frontend build and a11y check, dependency audit (pip-audit, npm audit), secret scan.
-- CD: merge to main deploys rules, indexes and Hosting to prod (`firebase deploy`) and ships the API to Render.
+- Projects: `cyberscout-dev` and `cyberscout-prod` (both Spark; Auth, Firestore, App Check, FCM only). Local development on the Firebase Emulator Suite (Auth, Firestore).
+- CI (GitHub Actions): lint, type-check, unit tests, **Security Rules tests**, worker tests against the emulator, `gunicorn` boot + health smoke test, static CSP/header check, golden-set verification gate, frontend build and a11y check, dependency audit (`pip-audit`, `npm audit` on prod + `apps/web` plus non-blocking root audit report), secret scan.
+- CD: merge to `main` passes CI (`autoDeployTrigger: checksPass` triggers Render deployments for `cyberscout-web` and `cyberscout-api`) and triggers `.github/workflows/deploy-firebase.yml` (`firebase deploy --only firestore`), followed by a post-deploy smoke test.
 - Security test checklist (run as part of Phase 6): IDOR on every collection, role escalation through user doc update, admin token replay after logout, TOTP brute force and lockout, template and header injection in campaigns, unsubscribe token forgery and open redirect, SSRF through collectors, prompt injection corpus against the classifier, webhook spoofing, CORS misconfiguration.
 - Test target: at least the v1 suite coverage (75+ files) rebuilt around the emulator.
 
@@ -385,9 +387,11 @@ Build order matters: P1 before anything user-facing, and P2 before P3, so the pi
 
 | Variable | Used by | Purpose |
 | --- | --- | --- |
-| `FIREBASE_SERVICE_ACCOUNT_API`, `FIREBASE_SERVICE_ACCOUNT_WORKER` | API, workers | Separate least-privilege credentials |
-| `ADMIN_TOKEN_SIGNING_KEY`, `TOTP_ENCRYPTION_KEY`, `UNSUB_HMAC_KEY` | API | Token signing, TOTP at rest, unsubscribe links |
-| `ALLOWED_ORIGIN` | API | CORS allowlist (Hosting origin) |
+| `FIREBASE_SERVICE_ACCOUNT_API`, `FIREBASE_SERVICE_ACCOUNT_FILE`, `FIREBASE_SERVICE_ACCOUNT_WORKER`, `FIREBASE_SERVICE_ACCOUNT_DEPLOY` | API, workers, CI | Separate least-privilege credentials (JSON, base64, or Render Secret File `/etc/secrets/...`) |
+| `ADMIN_TOKEN_SIGNING_KEY`, `TOTP_ENCRYPTION_KEY`, `UNSUB_HMAC_KEY` | API | Token signing, TOTP at rest, unsubscribe links (fail-closed if missing/weak in prod) |
+| `ALLOWED_ORIGIN` | API | CORS allowlist (Render Static Site origin and optional custom domain; no wildcard) |
+| `PYTHON_VERSION`, `NODE_VERSION` | Render | Runtime pins (`3.12.10`, `20`) |
+| `VITE_FIREBASE_*`, `VITE_API_BASE_URL` | Web build | Public Firebase web SDK config and Render API base URL |
 | `GITHUB_DISPATCH_TOKEN`, `GITHUB_REPO` | API | Manual pipeline and dispatch runs |
 | `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | Workers | Discovery and classification |
 | `BREVO_API_KEY`, `MAILJET_KEY`/`MAILJET_SECRET`, `RESEND_API_KEY`, `MAIL_FROM` | Workers, API | Email providers |
@@ -399,13 +403,15 @@ Build order matters: P1 before anything user-facing, and P2 before P3, so the pi
 ## Appendix B: Repository Layout
 
 ```
-/apps/web          React SPA (Firebase Hosting)
-/apps/api          Flask privileged API
+/apps/web          React SPA (Render Static Site)
+/apps/api          Flask privileged API (Render Web Service, gunicorn)
 /workers           pipeline/, mail/, reverify/, backup/, shared/ (ssrf guard, quota, audit)
 /packages/schemas  JSON Schema source of truth
-/firebase          firestore.rules, firestore.indexes.json, firebase.json, emulator config
+/firebase          firestore.rules, firestore.indexes.json
 /migrations        versioned data migrations (schemaVersion bumps)
 /tests             rules/, workers/, api/, e2e/, golden_set/
-/.github/workflows ci.yml, deploy.yml, pipeline.yml, mail-dispatch.yml, reverify.yml, backup.yml
-/docs              architecture, runbooks, threat model
+/.github/workflows ci.yml, deploy-firebase.yml, pipeline.yml, mail-dispatch.yml, reverify.yml, backup.yml
+/docs              architecture, decisions, deployment, runbooks, threat model
+/render.yaml       Render Blueprint (cyberscout-api + cyberscout-web)
+/firebase.json     Firestore rules/indexes and local emulator config
 ```

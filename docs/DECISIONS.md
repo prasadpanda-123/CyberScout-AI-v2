@@ -47,3 +47,22 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
 ## ADR-006: Runtime Version Pins (P0)
 
 - **Decision:** Pin Node.js `20` (`.nvmrc`) and Python `3.12` (`.python-version`) locally and in GitHub Actions CI.
+
+## ADR-007: Accepted Dev-Only `npm audit` Advisories (P0 Ruling 2)
+
+- **Context:** Root `npm audit` flags 20 transitive advisories (15 moderate, 5 high: `@grpc/grpc-js <=1.13.5` inside `firebase@13.4.0` / `@firebase/rules-unit-testing`, plus `re2`, `glob`, `minimatch`, `uuid`, `@opentelemetry/core` inside `firebase-tools@15.37.0`).
+- **Decision:** Accept these dev-only advisories temporarily without risky lockfile overrides; keep `npm audit --omit=dev --audit-level=moderate` and `npm audit --workspace=apps/web --audit-level=moderate` blocking in CI, and upload the full root `npm audit` report via a non-blocking CI step.
+- **Rationale:** Neither `firebase` emulator tooling nor `firebase-tools` ships in the `apps/web` static bundle or `apps/api` runtime.
+- **Review Date:** `2026-12-29` (30 days from `2026-11-29`), alongside Dependabot alerts.
+
+## ADR-008: Render Hosting & API Deployment Topology (P0.5)
+
+- **Context:** Consolidate web static hosting and privileged API hosting on Render while restricting Firebase to backend Auth, Firestore, App Check, and FCM.
+- **Decision:** Supersedes Firebase Hosting in [ARCHITECTURE.md](ARCHITECTURE.md):
+  - `apps/web` deploys as a **Render Static Site** (`cyberscout-web`) with SPA fallback rewrite (`/* -> /index.html`), strict no-nonce CSP + security headers, and immutable asset / `no-cache` HTML/SW caching headers. Firebase Hosting config is removed.
+  - `apps/api` deploys as a **Render Web Service** (`cyberscout-api`, Free plan, `singapore` region, Python `3.12.10`, `gunicorn --workers 1 --threads 4 --timeout 60`), behind `ProxyFix` (1 hop), CORS locked to `ALLOWED_ORIGIN`, structured stdout JSON logging with secret redaction, and fail-closed startup secret checks.
+  - Both Render services deploy via root [render.yaml](../render.yaml) with `autoDeployTrigger: checksPass`.
+  - Background workers remain exclusively on GitHub Actions (no Render cron/workers).
+  - Firebase ships **only** Firestore rules and indexes via `firebase deploy --only firestore` in `.github/workflows/deploy-firebase.yml`.
+  - Outbound email uses HTTPS provider APIs (Brevo, Mailjet, Resend) only; no SMTP fallback is supported.
+
