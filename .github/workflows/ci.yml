@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install and run gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION="8.24.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --redact --verbose
+
+  verify:
+    name: Lint, Typecheck, Audits, and Emulator Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Check schema codegen drift
+        run: |
+          python -m packages.schemas.codegen_py --check
+          npm run schemas:ts:check
+
+      - name: Python lint and typecheck
+        run: |
+          ruff check .
+          mypy
+
+      - name: Web lint, typecheck, and build
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run build
+
+      - name: Dependency vulnerability audits
+        run: |
+          python -m pip_audit
+          npm audit --omit=dev --audit-level=moderate
+          npm audit --workspace=apps/web --audit-level=moderate
+
+      - name: Run Security Rules and Python tests on Firestore Emulator
+        env:
+          REQUIRE_EMULATOR: "1"
+          FIREBASE_PROJECT_ID: demo-cyberscout
+        run: |
+          npx firebase emulators:exec --only firestore --project demo-cyberscout \
+            "npm test --workspace=tests/rules && python -m pytest"
