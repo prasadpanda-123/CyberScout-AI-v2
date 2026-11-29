@@ -8,6 +8,6 @@
     "codegen:check": "node codegen_ts.mjs --check"
   },
   "devDependencies": {
-    "json-schema-to-typescript": "^15.0.4"
+    "json-schema-to-typescript": "^16.0.0"
   }
 }
