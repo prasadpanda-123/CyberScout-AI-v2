@@ -57,7 +57,7 @@ def append_audit_entry(
     target: str,
     outcome: Literal["success", "failure", "denied"],
     metadata: dict[str, Any] | None = None,
-    max_attempts: int = 25,
+    max_attempts: int = 40,
 ) -> AuditLogEntry:
     """Append an audit log entry inside a Firestore transaction serialized on audit_head/current."""
     head_ref = db.collection(AUDIT_HEAD_COLLECTION).document(AUDIT_HEAD_DOC_ID)
@@ -104,7 +104,7 @@ def append_audit_entry(
 
     last_exc: Exception | None = None
     for attempt in range(max_attempts):
-        tx = db.transaction(max_attempts=5)
+        tx = db.transaction(max_attempts=1)
         try:
             result: AuditLogEntry = _write_in_tx(tx)
             return result

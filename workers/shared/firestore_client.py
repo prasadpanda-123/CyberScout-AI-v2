@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 from functools import lru_cache
@@ -15,6 +17,8 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
 DEFAULT_EMULATOR_PROJECT = "demo-cyberscout"
+REQUIRED_SA_FIELDS = ("type", "project_id", "private_key", "client_email")
+DEFAULT_RENDER_SA_FILE = Path("/etc/secrets/firebase-service-account-api.json")
 
 
 @lru_cache(maxsize=4)
@@ -24,16 +28,64 @@ def _emulator_client(project_id: str, emulator_host: str) -> firestore.Client:
     return firestore.Client(project=project_id, credentials=creds)
 
 
-def _load_service_account_info(raw_or_path: str) -> dict[str, Any]:
+def _validate_sa_dict(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("Service account credential must decode to a JSON object.")
+    missing = [k for k in REQUIRED_SA_FIELDS if not str(data.get(k, "")).strip()]
+    if missing:
+        raise ValueError(f"Service account JSON missing required fields: {', '.join(missing)}")
+    if data.get("type") != "service_account":
+        raise ValueError("Service account JSON 'type' must be 'service_account'.")
+    return data
+
+
+def parse_service_account_source(raw_or_path: str) -> dict[str, Any]:
+    """Load a Firebase service account dict from raw JSON, base64 JSON, or a file path."""
     stripped = raw_or_path.strip()
+    if not stripped:
+        raise ValueError("Service account credential value is empty.")
+
     if stripped.startswith("{"):
-        data: dict[str, Any] = json.loads(stripped)
-        return data
+        try:
+            return _validate_sa_dict(json.loads(stripped))
+        except json.JSONDecodeError as exc:
+            raise ValueError("Invalid JSON in service account credential.") from exc
+
     path = Path(stripped)
     if path.is_file():
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data
-    raise RuntimeError("Service account credential env var must be JSON or an existing file path.")
+        try:
+            return _validate_sa_dict(json.loads(path.read_text(encoding="utf-8")))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in service account file {path}.") from exc
+
+    # Try base64-encoded JSON (common in Render/CI env vars).
+    try:
+        decoded = base64.b64decode(stripped.encode("ascii"), validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError) as exc:
+        raise ValueError(
+            "Service account credential must be valid JSON, base64 JSON, or an existing file path."
+        ) from exc
+
+    try:
+        return _validate_sa_dict(json.loads(decoded))
+    except json.JSONDecodeError as exc:
+        raise ValueError("Base64-decoded service account credential is not valid JSON.") from exc
+
+
+def resolve_service_account_source(env: dict[str, str] | os._Environ[str]) -> str | None:
+    """Resolve the first configured service account env value or Render Secret File."""
+    for key in (
+        "FIREBASE_SERVICE_ACCOUNT_API",
+        "FIREBASE_SERVICE_ACCOUNT_FILE",
+        "FIREBASE_SERVICE_ACCOUNT_WORKER",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ):
+        val = env.get(key, "").strip()
+        if val:
+            return val
+    if DEFAULT_RENDER_SA_FILE.is_file():
+        return str(DEFAULT_RENDER_SA_FILE)
+    return None
 
 
 def get_firestore_client() -> firestore.Client:
@@ -43,22 +95,19 @@ def get_firestore_client() -> firestore.Client:
         project_id = os.environ.get("FIREBASE_PROJECT_ID", DEFAULT_EMULATOR_PROJECT)
         return _emulator_client(project_id, emulator_host)
 
-    sa_env = (
-        os.environ.get("FIREBASE_SERVICE_ACCOUNT_API")
-        or os.environ.get("FIREBASE_SERVICE_ACCOUNT_WORKER")
-        or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    )
-    if not sa_env:
+    sa_source = resolve_service_account_source(os.environ)
+    if not sa_source:
         raise RuntimeError(
             "Firestore credentials missing: set FIRESTORE_EMULATOR_HOST for emulator "
-            "or FIREBASE_SERVICE_ACCOUNT_API / FIREBASE_SERVICE_ACCOUNT_WORKER."
+            "or FIREBASE_SERVICE_ACCOUNT_API / FIREBASE_SERVICE_ACCOUNT_FILE / "
+            "FIREBASE_SERVICE_ACCOUNT_WORKER."
         )
 
     app_name = "cyberscout-server"
     try:
         app = firebase_admin.get_app(app_name)
     except ValueError:
-        info = _load_service_account_info(sa_env)
+        info = parse_service_account_source(sa_source)
         cred = credentials.Certificate(info)
         app = firebase_admin.initialize_app(cred, name=app_name)
     return cast(firestore.Client, fb_firestore.client(app=app))
