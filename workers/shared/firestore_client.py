@@ -39,6 +39,17 @@ def _validate_sa_dict(data: Any) -> dict[str, Any]:
     return data
 
 
+def _is_existing_file(candidate: str) -> bool:
+    """Safely check whether a credential string points to an existing local file."""
+    if "\n" in candidate or "\r" in candidate or len(candidate) > 4096:
+        return False
+    try:
+        return Path(candidate).is_file()
+    except OSError:
+        # Base64 payloads exceed Linux NAME_MAX (255 bytes per segment) and raise ENAMETOOLONG.
+        return False
+
+
 def parse_service_account_source(raw_or_path: str) -> dict[str, Any]:
     """Load a Firebase service account dict from raw JSON, base64 JSON, or a file path."""
     stripped = raw_or_path.strip()
@@ -51,8 +62,8 @@ def parse_service_account_source(raw_or_path: str) -> dict[str, Any]:
         except json.JSONDecodeError as exc:
             raise ValueError("Invalid JSON in service account credential.") from exc
 
-    path = Path(stripped)
-    if path.is_file():
+    if _is_existing_file(stripped):
+        path = Path(stripped)
         try:
             return _validate_sa_dict(json.loads(path.read_text(encoding="utf-8")))
         except json.JSONDecodeError as exc:

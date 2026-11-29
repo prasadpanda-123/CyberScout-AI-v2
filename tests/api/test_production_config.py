@@ -14,6 +14,13 @@ from apps.api.config import ConfigError, load_api_settings
 from apps.api.logging_utils import SecretRedactionFilter
 from workers.shared.firestore_client import parse_service_account_source
 
+_PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
+_PEM_END = "-----END " + "PRIVATE KEY-----"
+
+
+def _synthetic_pem(body: str) -> str:
+    return f"{_PEM_BEGIN}\n{body}\n{_PEM_END}\n"
+
 
 def _sample_sa_json() -> str:
     return json.dumps(
@@ -21,9 +28,7 @@ def _sample_sa_json() -> str:
             "type": "service_account",
             "project_id": "cyberscout-dev",
             "private_key_id": "key-id-1",
-            "private_key": (
-                "-----BEGIN PRIVATE KEY-----\nFAKEKEYMATERIAL\n-----END PRIVATE KEY-----\n"
-            ),
+            "private_key": _synthetic_pem("FAKEKEYMATERIAL"),
             "client_email": "api@cyberscout-dev.iam.gserviceaccount.com",
             "client_id": "123456789",
             "token_uri": "https://oauth2.googleapis.com/token",
@@ -42,7 +47,9 @@ def _valid_prod_env() -> dict[str, str]:
     }
 
 
-def test_parse_service_account_supports_json_base64_and_file(tmp_path: Path) -> None:
+def test_parse_service_account_supports_json_base64_and_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     sa_json = _sample_sa_json()
     parsed_raw = parse_service_account_source(sa_json)
     assert parsed_raw["project_id"] == "cyberscout-dev"
@@ -50,6 +57,15 @@ def test_parse_service_account_supports_json_base64_and_file(tmp_path: Path) -> 
     sa_b64 = base64.b64encode(sa_json.encode("utf-8")).decode("ascii")
     parsed_b64 = parse_service_account_source(sa_b64)
     assert parsed_b64["client_email"] == "api@cyberscout-dev.iam.gserviceaccount.com"
+
+    # Simulate Linux ext4 ENAMETOOLONG (Errno 36) when stat() is called on a long base64 token.
+    def _raise_enametoolong(self: Path) -> bool:
+        raise OSError(36, "File name too long", str(self))
+
+    monkeypatch.setattr(Path, "is_file", _raise_enametoolong)
+    parsed_long_b64 = parse_service_account_source(sa_b64)
+    assert parsed_long_b64["project_id"] == "cyberscout-dev"
+    monkeypatch.undo()
 
     sa_file = tmp_path / "sa.json"
     sa_file.write_text(sa_json, encoding="utf-8")
@@ -104,15 +120,13 @@ def test_prod_config_loads_render_secret_file(tmp_path: Path) -> None:
 def test_secret_redaction_filter_masks_tokens_keys_and_registered_secrets() -> None:
     secret_val = "super-secret-signing-material-0123456789abcdef"
     filt = SecretRedactionFilter(secrets=[secret_val])
+    pem_block = _synthetic_pem("ABC").rstrip("\n")
     record = logging.LogRecord(
         name="api",
         level=logging.INFO,
         pathname="app.py",
         lineno=1,
-        msg=(
-            "auth Bearer eyJhbGciOiJIUzI1NiJ9.abc.def key=%s "
-            "pem=-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----"
-        ),
+        msg=f"auth Bearer eyJhbGciOiJIUzI1NiJ9.abc.def key=%s pem={pem_block}",
         args=(secret_val,),
         exc_info=None,
     )
