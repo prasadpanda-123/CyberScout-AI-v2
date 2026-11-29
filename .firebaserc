@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "demo-cyberscout"
+    "default": "demo-cyberscout",
+    "dev": "cyberscout-dev"
   }
 }
