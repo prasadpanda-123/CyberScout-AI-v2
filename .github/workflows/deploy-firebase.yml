@@ -1,4 +1,4 @@
-name: Deploy Firebase Rules & Indexes
+name: Deploy Firebase Hosting & Firestore
 
 on:
   workflow_run:
@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  deploy-firestore:
-    name: Deploy Firestore Rules and Indexes
+  deploy-firebase:
+    name: Deploy Hosting, Rules, and Indexes (dev)
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.workflow_run.conclusion == 'success'
@@ -27,14 +27,37 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Install Firebase CLI workspace
-        run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
 
-      - name: Deploy Firestore rules and indexes only
+      - name: Install dependencies
+        run: |
+          npm ci
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Sync API origin and build static SPA
+        env:
+          API_ORIGIN: ${{ vars.API_ORIGIN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
+        run: |
+          set -euo pipefail
+          python scripts/sync_api_origin.py
+          npm run build --workspace=apps/web
+          python scripts/check_bundle_budget.py
+
+      - name: Deploy Hosting, Firestore rules, and indexes to dev alias
         env:
           GOOGLE_APPLICATION_CREDENTIALS: /tmp/firebase-deploy-sa.json
           FIREBASE_DEPLOY_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEPLOY }}
-          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'cyberscout-prod' }}
+          FIREBASE_ALIAS: dev
         run: |
           set -euo pipefail
           if [ -z "$FIREBASE_DEPLOY_SA" ]; then
@@ -43,12 +66,12 @@ jobs:
           fi
           printf '%s' "$FIREBASE_DEPLOY_SA" > "$GOOGLE_APPLICATION_CREDENTIALS"
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
-          npx firebase deploy --only firestore --project "$FIREBASE_PROJECT" --non-interactive
+          npx firebase deploy --only hosting,firestore --project "$FIREBASE_ALIAS" --non-interactive
 
   post-deploy-smoke:
-    name: Post-Deploy Smoke Check (Render)
-    needs: deploy-firestore
-    if: ${{ vars.RENDER_API_URL != '' && vars.RENDER_WEB_URL != '' }}
+    name: Post-Deploy Smoke Check
+    needs: deploy-firebase
+    if: ${{ vars.RENDER_API_URL != '' && vars.FIREBASE_WEB_URL != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,5 +85,5 @@ jobs:
       - name: Run post-deploy smoke test
         env:
           RENDER_API_URL: ${{ vars.RENDER_API_URL }}
-          RENDER_WEB_URL: ${{ vars.RENDER_WEB_URL }}
-        run: python scripts/post_deploy_smoke.py --wait-seconds 90
+          FIREBASE_WEB_URL: ${{ vars.FIREBASE_WEB_URL }}
+        run: python scripts/post_deploy_smoke.py --api-url "$RENDER_API_URL" --web-url "$FIREBASE_WEB_URL" --wait-seconds 90

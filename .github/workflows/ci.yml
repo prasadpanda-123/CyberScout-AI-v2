@@ -27,7 +27,7 @@ jobs:
           /tmp/gitleaks detect --source . --redact --verbose
 
   verify:
-    name: Lint, Typecheck, Audits, Render Blueprint, CSP, and Emulator Tests
+    name: Lint, Typecheck, Audits, Blueprint, Budget, CSP, and Emulator Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,21 +60,24 @@ jobs:
           python -m packages.schemas.codegen_py --check
           npm run schemas:ts:check
 
-      - name: Validate Render Blueprint
-        run: python scripts/validate_render_blueprint.py
+      - name: Check API origin sync and validate Render Blueprint
+        run: |
+          python scripts/sync_api_origin.py --check
+          python scripts/validate_render_blueprint.py
 
       - name: Python lint and typecheck
         run: |
           ruff check .
           mypy
 
-      - name: Web lint, typecheck, and build
+      - name: Web lint, typecheck, build, and bundle budget
         run: |
           npm run lint
           npm run typecheck
           npm run build
+          python scripts/check_bundle_budget.py
 
-      - name: Check static bundle headers and CSP in headless Chrome
+      - name: Check Firebase Hosting headers and CSP in headless Chrome
         run: python scripts/check_static_csp.py
 
       - name: Dependency vulnerability audits (blocking prod + web)
