@@ -1,4 +1,4 @@
-"""Serve apps/web/dist with render.yaml headers and verify zero CSP/console errors in Chromium."""
+"""Serve apps/web/dist with firebase.json headers and check zero CSP violations in Chromium."""
 
 from __future__ import annotations
 
@@ -21,60 +21,61 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = REPO_ROOT / "apps" / "web" / "dist"
-RENDER_YAML = REPO_ROOT / "render.yaml"
+FIREBASE_JSON = REPO_ROOT / "firebase.json"
 
 
-def load_static_service_rules(
-    blueprint_path: Path = RENDER_YAML,
-) -> tuple[list[dict[str, str]], bool]:
-    """Load header rules and SPA rewrite flag for cyberscout-web from render.yaml."""
-    data = yaml.safe_load(blueprint_path.read_text(encoding="utf-8"))
-    for svc in data.get("services", []):
-        if svc.get("name") == "cyberscout-web":
-            headers: list[dict[str, str]] = list(svc.get("headers", []))
-            has_spa_rewrite = any(
-                r.get("type") == "rewrite"
-                and r.get("source") == "/*"
-                and r.get("destination") == "/index.html"
-                for r in svc.get("routes", [])
-            )
-            return headers, has_spa_rewrite
-    raise RuntimeError("cyberscout-web service not found in render.yaml")
+def load_hosting_rules(
+    firebase_json_path: Path = FIREBASE_JSON,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Load header rules and SPA rewrite flag from firebase.json hosting config."""
+    data = json.loads(firebase_json_path.read_text(encoding="utf-8"))
+    hosting = data.get("hosting", {})
+    headers: list[dict[str, Any]] = list(hosting.get("headers", []))
+    has_spa_rewrite = any(
+        r.get("source") == "**" and r.get("destination") == "/index.html"
+        for r in hosting.get("rewrites", [])
+    )
+    return headers, has_spa_rewrite
 
 
-def _path_matches(pattern: str, req_path: str) -> bool:
-    if pattern == "/*":
+def _glob_matches(pattern: str, req_path: str) -> bool:
+    if pattern in {"**", "/**"}:
         return True
+    if pattern.endswith("/**"):
+        prefix = pattern[:-2]
+        return req_path.startswith(prefix)
     if pattern.endswith("/*"):
         prefix = pattern[:-1]
-        return req_path.startswith(prefix)
+        return req_path.startswith(prefix) and "/" not in req_path[len(prefix) :]
     return req_path == pattern
 
 
-def resolve_headers_for_path(header_rules: list[dict[str, str]], req_path: str) -> dict[str, str]:
-    """Resolve effective response headers matching render.yaml rules for a request path."""
+def resolve_headers_for_path(
+    header_blocks: list[dict[str, Any]], req_path: str
+) -> dict[str, str]:
+    """Resolve effective response headers matching firebase.json rules for a path."""
     resolved: dict[str, str] = {}
-    for rule in header_rules:
-        if _path_matches(rule["path"], req_path):
-            resolved[rule["name"]] = rule["value"]
+    for block in header_blocks:
+        source = str(block.get("source", ""))
+        if _glob_matches(source, req_path):
+            for hdr in block.get("headers", []):
+                resolved[str(hdr["key"])] = str(hdr["value"])
     return resolved
 
 
-class _RenderStaticHandler(http.server.BaseHTTPRequestHandler):
+class _HostingStaticHandler(http.server.BaseHTTPRequestHandler):
     def __init__(
         self,
         *args: Any,
         dist_dir: Path,
-        header_rules: list[dict[str, str]],
+        header_blocks: list[dict[str, Any]],
         spa_rewrite: bool,
         **kwargs: Any,
     ) -> None:
         self.dist_dir = dist_dir
-        self.header_rules = header_rules
+        self.header_blocks = header_blocks
         self.spa_rewrite = spa_rewrite
         super().__init__(*args, **kwargs)
 
@@ -108,7 +109,7 @@ class _RenderStaticHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype or "application/octet-stream")
         self.send_header("Content-Length", str(len(body)))
-        for name, value in resolve_headers_for_path(self.header_rules, effective_path).items():
+        for name, value in resolve_headers_for_path(self.header_blocks, effective_path).items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
@@ -212,7 +213,6 @@ class _SimpleCdpClient:
             if opcode == 0x8:
                 raise EOFError("CDP WebSocket closed")
             if opcode == 0x9:
-                # Ignore ping or close; CDP server pings rarely on localhost.
                 continue
             if opcode == 0x1:
                 msg: dict[str, Any] = json.loads(payload.decode("utf-8"))
@@ -283,16 +283,16 @@ def _verify_http_headers(base_url: str, dist_dir: Path) -> None:
             assert "unsafe-eval" not in csp
 
 
-def run_check(dist_dir: Path = DIST_DIR, blueprint_path: Path = RENDER_YAML) -> None:
-    """Serve dist with render.yaml headers and verify zero CSP/console errors in Chromium."""
+def run_check(dist_dir: Path = DIST_DIR, firebase_json_path: Path = FIREBASE_JSON) -> None:
+    """Serve dist with firebase.json headers and assert zero CSP/console errors in Chromium."""
     if not (dist_dir / "index.html").is_file():
         raise RuntimeError(f"Built static bundle not found at {dist_dir}. Run npm run build first.")
 
-    header_rules, spa_rewrite = load_static_service_rules(blueprint_path)
+    header_blocks, spa_rewrite = load_hosting_rules(firebase_json_path)
     handler_cls = functools.partial(
-        _RenderStaticHandler,
+        _HostingStaticHandler,
         dist_dir=dist_dir,
-        header_rules=header_rules,
+        header_blocks=header_blocks,
         spa_rewrite=spa_rewrite,
     )
     server = _ReusableThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
@@ -420,7 +420,7 @@ def run_check(dist_dir: Path = DIST_DIR, blueprint_path: Path = RENDER_YAML) -> 
         server.shutdown()
         server.server_close()
 
-    print("Static headers and headless Chromium CSP check passed with 0 violations.")
+    print("Firebase Hosting headers and headless Chromium CSP check passed with 0 violations.")
 
 
 if __name__ == "__main__":

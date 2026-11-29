@@ -1,4 +1,4 @@
-"""Validate render.yaml against Render's official JSON Schema and security invariants."""
+"""Validate render.yaml (cyberscout-api only) against Render's schema and invariants."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _env_map(service: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def validate_blueprint(
     blueprint_path: Path = DEFAULT_BLUEPRINT, *, online: bool = False
 ) -> list[str]:
-    """Validate render.yaml against Render's schema and CyberScout invariants."""
+    """Validate render.yaml against Render's schema and CyberScout ADR-009 invariants."""
     errors: list[str] = []
     blueprint = yaml.safe_load(blueprint_path.read_text(encoding="utf-8"))
     schema = load_render_schema(online=online)
@@ -50,10 +50,20 @@ def validate_blueprint(
         errors.append(f"Render schema validation error: {exc.message}")
         return errors
 
-    services = {svc["name"]: svc for svc in blueprint.get("services", [])}
-    api = services.get("cyberscout-api")
-    web = services.get("cyberscout-web")
+    raw_services = blueprint.get("services", [])
+    if len(raw_services) != 1:
+        errors.append(
+            f"render.yaml must define only cyberscout-api (ADR-009), found {len(raw_services)}."
+        )
 
+    services = {svc["name"]: svc for svc in raw_services}
+    for svc in raw_services:
+        if svc.get("runtime") == "static":
+            errors.append(
+                f"Static sites must not be hosted on Render (ADR-009), found {svc.get('name')}."
+            )
+
+    api = services.get("cyberscout-api")
     if not api:
         errors.append("Missing cyberscout-api service in render.yaml.")
     else:
@@ -80,60 +90,6 @@ def validate_blueprint(
         ):
             if api_env.get(secret_key, {}).get("sync") is not False:
                 errors.append(f"{secret_key} must set sync: false.")
-
-    if not web:
-        errors.append("Missing cyberscout-web service in render.yaml.")
-    else:
-        if web.get("runtime") != "static":
-            errors.append("cyberscout-web runtime must be 'static'.")
-        if web.get("staticPublishPath") != "apps/web/dist":
-            errors.append("cyberscout-web staticPublishPath must be 'apps/web/dist'.")
-        if web.get("autoDeployTrigger") != "checksPass":
-            errors.append("cyberscout-web autoDeployTrigger must be 'checksPass'.")
-        web_env = _env_map(web)
-        if str(web_env.get("NODE_VERSION", {}).get("value", "")) != "20":
-            errors.append("NODE_VERSION must be '20'.")
-
-        routes = web.get("routes", [])
-        if not any(
-            r.get("type") == "rewrite"
-            and r.get("source") == "/*"
-            and r.get("destination") == "/index.html"
-            for r in routes
-        ):
-            errors.append("cyberscout-web missing SPA fallback rewrite (/* -> /index.html).")
-
-        headers = web.get("headers", [])
-        header_index = {(h.get("path"), h.get("name")): str(h.get("value", "")) for h in headers}
-        csp = header_index.get(("/*", "Content-Security-Policy"), "")
-        if not csp:
-            errors.append("Missing Content-Security-Policy header on '/*'.")
-        else:
-            for forbidden in ("unsafe-inline", "unsafe-eval"):
-                if forbidden in csp:
-                    errors.append(f"CSP must not contain {forbidden!r}.")
-            for required_dir in (
-                "default-src 'self'",
-                "script-src 'self'",
-                "style-src 'self'",
-                "object-src 'none'",
-                "base-uri 'self'",
-                "frame-ancestors 'none'",
-            ):
-                if required_dir not in csp:
-                    errors.append(f"CSP missing required directive: {required_dir}")
-
-        for req_path, req_name in (
-            ("/*", "Strict-Transport-Security"),
-            ("/*", "X-Content-Type-Options"),
-            ("/*", "Referrer-Policy"),
-            ("/*", "Permissions-Policy"),
-            ("/assets/*", "Cache-Control"),
-            ("/index.html", "Cache-Control"),
-            ("/firebase-messaging-sw.js", "Cache-Control"),
-        ):
-            if (req_path, req_name) not in header_index:
-                errors.append(f"Missing header ({req_path}, {req_name}).")
 
     return errors
 

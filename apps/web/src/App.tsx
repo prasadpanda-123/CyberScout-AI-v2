@@ -33,7 +33,7 @@ export function App() {
         {SAMPLE_PREVIEW.title}
       </h1>
       <p className="text-sm text-slate-300">
-        Render Static Site shell active. Shared schemas, Firestore rules, and emulator CI ready.
+        Firebase Hosting shell active. Shared schemas, Firestore rules, and emulator CI ready.
       </p>
       {wakingServer ? (
         <p role="status" className="rounded border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">

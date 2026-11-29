@@ -43,7 +43,7 @@ def _valid_prod_env() -> dict[str, str]:
         "ADMIN_TOKEN_SIGNING_KEY": "k9_AdminTokenSigningKey_StrongRandomValue_2026_v2",
         "TOTP_ENCRYPTION_KEY": "f8_TotpEncryptionKey_StrongRandomValue_2026_v2",
         "UNSUB_HMAC_KEY": "u7_UnsubHmacKey_StrongRandomValue_2026_v2",
-        "ALLOWED_ORIGIN": "https://cyberscout-web.onrender.com",
+        "ALLOWED_ORIGIN": "https://cyberscout-dev.web.app",
     }
 
 
@@ -89,7 +89,8 @@ def test_parse_service_account_supports_json_base64_and_file(
         ("TOTP_ENCRYPTION_KEY", "default"),
         ("UNSUB_HMAC_KEY", "placeholder_secret_value_for_testing_only"),
         ("ALLOWED_ORIGIN", "*"),
-        ("ALLOWED_ORIGIN", "https://cyberscout-web.onrender.com, *"),
+        ("ALLOWED_ORIGIN", "https://cyberscout-dev.web.app, *"),
+        ("ALLOWED_ORIGIN", "https://cyberscout-dev.web.app, https://*"),
         ("ALLOWED_ORIGIN", ""),
         ("ALLOWED_ORIGIN", "not-a-url"),
         ("FIREBASE_SERVICE_ACCOUNT_API", ""),
@@ -112,7 +113,7 @@ def test_prod_config_loads_render_secret_file(tmp_path: Path) -> None:
     env["FIREBASE_SERVICE_ACCOUNT_FILE"] = str(secret_file)
     settings = load_api_settings(env)
     assert settings.production_mode is True
-    assert settings.allowed_origins == ("https://cyberscout-web.onrender.com",)
+    assert settings.allowed_origins == ("https://cyberscout-dev.web.app",)
     assert settings.service_account_info is not None
     assert settings.service_account_info["project_id"] == "cyberscout-dev"
 
@@ -141,13 +142,13 @@ def test_secret_redaction_filter_masks_tokens_keys_and_registered_secrets() -> N
 def test_cors_allows_exact_origin_and_rejects_unknown_or_wildcard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ALLOWED_ORIGIN", "https://cyberscout-web.onrender.com")
+    monkeypatch.setenv("ALLOWED_ORIGIN", "https://cyberscout-dev.web.app")
     app = create_app({"TESTING": True})
     client = app.test_client()
 
-    allowed = client.get("/health/live", headers={"Origin": "https://cyberscout-web.onrender.com"})
+    allowed = client.get("/health/live", headers={"Origin": "https://cyberscout-dev.web.app"})
     assert allowed.status_code == 200
-    assert allowed.headers.get("Access-Control-Allow-Origin") == "https://cyberscout-web.onrender.com"
+    assert allowed.headers.get("Access-Control-Allow-Origin") == "https://cyberscout-dev.web.app"
     assert allowed.headers.get("Access-Control-Allow-Origin") != "*"
 
     disallowed = client.get("/health/live", headers={"Origin": "https://evil.example"})
@@ -166,15 +167,49 @@ def test_cors_allows_exact_origin_and_rejects_unknown_or_wildcard(
     preflight_ok = client.options(
         "/health/live",
         headers={
-            "Origin": "https://cyberscout-web.onrender.com",
+            "Origin": "https://cyberscout-dev.web.app",
             "Access-Control-Request-Method": "GET",
         },
     )
     assert preflight_ok.status_code == 204
-    assert (
-        preflight_ok.headers.get("Access-Control-Allow-Origin")
-        == "https://cyberscout-web.onrender.com"
+    assert preflight_ok.headers.get("Access-Control-Allow-Origin") == "https://cyberscout-dev.web.app"
+
+
+def test_cors_multi_origin_allowlist_for_webapp_and_firebaseapp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "ALLOWED_ORIGIN",
+        "https://cyberscout-dev.web.app/, https://cyberscout-dev.firebaseapp.com",
     )
+    app = create_app({"TESTING": True})
+    client = app.test_client()
+
+    for valid_origin in ("https://cyberscout-dev.web.app", "https://cyberscout-dev.firebaseapp.com"):
+        resp = client.get("/health/live", headers={"Origin": valid_origin})
+        assert resp.status_code == 200
+        assert resp.headers.get("Access-Control-Allow-Origin") == valid_origin
+        assert resp.headers.get("Vary") == "Origin"
+
+        pre = client.options(
+            "/health/live",
+            headers={"Origin": valid_origin, "Access-Control-Request-Method": "POST"},
+        )
+        assert pre.status_code == 204
+        assert pre.headers.get("Access-Control-Allow-Origin") == valid_origin
+
+    for bad_origin in (
+        "https://cyberscout-prod.web.app",
+        "https://cyberscout-dev.web.app.evil.example",
+    ):
+        resp = client.get("/health/live", headers={"Origin": bad_origin})
+        assert resp.status_code == 200
+        assert "Access-Control-Allow-Origin" not in resp.headers
+        pre = client.options(
+            "/health/live",
+            headers={"Origin": bad_origin, "Access-Control-Request-Method": "POST"},
+        )
+        assert pre.status_code == 403
 
 
 def test_proxy_fix_trusts_exactly_one_hop() -> None:
