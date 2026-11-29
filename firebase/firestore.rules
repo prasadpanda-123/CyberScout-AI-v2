@@ -1,0 +1,120 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function own(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function allowedUserKeys() {
+      return [
+        'email',
+        'displayName',
+        'role',
+        'status',
+        'consent',
+        'prefs',
+        'createdAt',
+        'schemaVersion'
+      ];
+    }
+
+    function requiredUserCreateKeys() {
+      return ['email', 'role', 'status', 'consent', 'createdAt', 'schemaVersion'];
+    }
+
+    function lockedUserFields() {
+      return ['role', 'status', 'email', 'createdAt', 'schemaVersion'];
+    }
+
+    function validConsent(consent) {
+      return consent is map
+        && consent.keys().hasOnly(['announcements', 'digest', 'at'])
+        && consent.keys().hasAll(['announcements', 'digest', 'at'])
+        && consent.announcements is bool
+        && consent.digest is bool
+        && consent.at is timestamp;
+    }
+
+    function validPrefs(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly(['categories', 'keywords', 'digestFreq', 'push'])
+        && (!('categories' in prefs) || prefs.categories is list)
+        && (!('keywords' in prefs) || prefs.keywords is list)
+        && (!('digestFreq' in prefs) || prefs.digestFreq in ['weekly', 'daily', 'none'])
+        && (!('push' in prefs) || prefs.push is bool);
+    }
+
+    match /feed_snapshots/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /meta/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /opportunities/{oppId} {
+      allow read: if resource.data.published == true;
+      allow write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if own(uid);
+
+      allow create: if own(uid)
+        && request.resource.data.keys().hasOnly(allowedUserKeys())
+        && request.resource.data.keys().hasAll(requiredUserCreateKeys())
+        && request.resource.data.role == 'viewer'
+        && request.resource.data.status == 'active'
+        && request.auth.token.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.schemaVersion == 1
+        && validConsent(request.resource.data.consent)
+        && (!('displayName' in request.resource.data) || request.resource.data.displayName is string)
+        && (!('prefs' in request.resource.data) || validPrefs(request.resource.data.prefs));
+
+      allow update: if own(uid)
+        && request.resource.data.keys().hasOnly(allowedUserKeys())
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(lockedUserFields())
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['consent'])
+            || validConsent(request.resource.data.consent))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['prefs'])
+            || validPrefs(request.resource.data.prefs))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['displayName'])
+            || request.resource.data.displayName is string);
+
+      allow delete: if false;
+
+      match /saved/{oppId} {
+        allow read, write: if own(uid);
+      }
+
+      match /notifications/{notifId} {
+        allow read: if own(uid);
+        allow update: if own(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+        allow create, delete: if false;
+      }
+    }
+
+    match /deletion_requests/{uid} {
+      allow create: if own(uid)
+        && request.resource.data.keys().hasOnly(['requestedAt', 'status'])
+        && request.resource.data.keys().hasAll(['requestedAt', 'status'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedAt == request.time;
+      allow read, update, delete: if false;
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

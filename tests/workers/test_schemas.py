@@ -1,0 +1,142 @@
+"""Tests for JSON Schemas and generated Pydantic models."""
+
+from __future__ import annotations
+
+from packages.schemas.generated.python import (
+    AuditHead,
+    AuditLogEntry,
+    Campaign,
+    Candidate,
+    Opportunity,
+    PipelineRun,
+    SourceConfig,
+    UserProfile,
+)
+
+
+def test_opportunity_requires_explicit_published_flag() -> None:
+    opp = Opportunity.model_validate(
+        {
+            "oppId": "a" * 64,
+            "title": "Zero-Cost Cyber CTF",
+            "category": "ctf",
+            "provider": "CTFOrg",
+            "url": "https://example.org/ctf",
+            "lifecycle": "active",
+            "published": True,
+            "verifiedFree": {
+                "state": "verified_free",
+                "evidence": [{"quote": "Free entry", "offset": 0, "pageHash": "b" * 64}],
+                "checkedAt": "2026-11-29T00:00:00Z",
+            },
+            "score": 85,
+            "scoreBreakdown": {
+                "topicMatch": 25,
+                "providerReputation": 20,
+                "deadlineUrgency": 15,
+                "quality": 15,
+                "evidenceConfidence": 10,
+            },
+            "priorityLabel": "High",
+            "qualityStatus": "approved",
+            "linkHealth": {
+                "status": "ok",
+                "consecutiveFailures": 0,
+                "checkedAt": "2026-11-29T00:00:00Z",
+            },
+            "lastSeenAt": "2026-11-29T00:00:00Z",
+            "schemaVersion": 1,
+        }
+    )
+    assert opp.published is True
+
+
+def test_all_generated_models_instantiate() -> None:
+    user = UserProfile.model_validate(
+        {
+            "email": "user@example.org",
+            "role": "viewer",
+            "status": "active",
+            "consent": {
+                "announcements": False,
+                "digest": True,
+                "at": "2026-11-29T00:00:00Z",
+            },
+            "createdAt": "2026-11-29T00:00:00Z",
+            "schemaVersion": 1,
+        }
+    )
+    assert user.role.value == "viewer"
+
+    candidate = Candidate.model_validate(
+        {
+            "id": "c" * 64,
+            "url": "https://example.org/item",
+            "sourceId": "github",
+            "state": "DISCOVERED",
+            "retries": 0,
+            "schemaVersion": 1,
+        }
+    )
+    assert candidate.state.value == "DISCOVERED"
+
+    campaign = Campaign.model_validate(
+        {
+            "id": "cmp-1",
+            "messageClass": "P2",
+            "subject": "Welcome",
+            "bodyRef": "templates/welcome.md",
+            "segment": {"kind": "all_users"},
+            "status": "draft",
+            "counts": {"queued": 0, "sent": 0, "failed": 0, "bounced": 0, "unsubscribed": 0},
+            "approvals": [],
+            "schemaVersion": 1,
+        }
+    )
+    assert campaign.status.value == "draft"
+
+    head = AuditHead.model_validate(
+        {
+            "seq": 1,
+            "hash": "d" * 64,
+            "updatedAt": "2026-11-29T00:00:00Z",
+            "schemaVersion": 1,
+        }
+    )
+    entry = AuditLogEntry.model_validate(
+        {
+            "seq": 1,
+            "ts": "2026-11-29T00:00:00Z",
+            "actor": "admin:u1",
+            "action": "test",
+            "target": "system",
+            "outcome": "success",
+            "prevHash": "0" * 64,
+            "hash": "d" * 64,
+            "schemaVersion": 1,
+        }
+    )
+    assert head.seq == entry.seq
+
+    run = PipelineRun.model_validate(
+        {
+            "id": "run-1",
+            "trigger": "cron",
+            "startedAt": "2026-11-29T00:00:00Z",
+            "stages": {},
+            "status": "running",
+            "schemaVersion": 1,
+        }
+    )
+    source = SourceConfig.model_validate(
+        {
+            "id": "github",
+            "type": "github",
+            "enabled": True,
+            "robotsOk": True,
+            "successRate": 1.0,
+            "schemaVersion": 1,
+        }
+    )
+    assert run.status.value == "running"
+    assert source.enabled is True

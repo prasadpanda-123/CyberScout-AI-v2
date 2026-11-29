@@ -1,0 +1,14 @@
+{
+  "name": "@cyberscout/rules-tests",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test firestore.rules.test.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0"
+  }
+}
