@@ -1,0 +1,3 @@
+# Historical false-positive synthetic PEM test fixture in commit eeaf046.
+# HEAD generates synthetic PEM headers without literal private-key blocks.
+eeaf046350b57884694046fff82f21af5416a5f3:tests/api/test_production_config.py:private-key:25

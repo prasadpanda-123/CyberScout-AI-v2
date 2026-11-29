@@ -66,3 +66,12 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
   - Firebase ships **only** Firestore rules and indexes via `firebase deploy --only firestore` in `.github/workflows/deploy-firebase.yml`.
   - Outbound email uses HTTPS provider APIs (Brevo, Mailjet, Resend) only; no SMTP fallback is supported.
 
+## ADR-010: Dependabot Grouping and Major-Upgrade Pinning
+
+- **Context:** Unconstrained weekly Dependabot PRs create excessive churn across tooling and workflow dependencies, and unreviewed semver-major jumps in build/lint/runtime tooling can silently break CI or Render builds.
+- **Decision:**
+  - Cap open Dependabot version-update PRs at `open-pull-requests-limit: 3` per ecosystem (`npm`, `pip`, `github-actions`).
+  - Group all `minor` and `patch` updates into a single grouped PR per ecosystem (`npm-minor-and-patch`, `pip-minor-and-patch`, `actions-minor-and-patch`).
+  - Ignore `version-update:semver-major` for `typescript`, `vite`, `eslint`, `@eslint/js`, `mypy`, `gunicorn`, and the pinned GitHub Actions (`actions/checkout`, `actions/setup-node`, `actions/setup-python`, `actions/setup-java`, `actions/upload-artifact`) until upgraded deliberately.
+- **Review Date:** `2027-02-28` (90 days from `2026-11-29`).
+
