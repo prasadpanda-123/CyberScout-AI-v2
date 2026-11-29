@@ -1,0 +1,66 @@
+name: Deploy Firebase Rules & Indexes
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-firestore:
+    name: Deploy Firestore Rules and Indexes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install Firebase CLI workspace
+        run: npm ci
+
+      - name: Deploy Firestore rules and indexes only
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: /tmp/firebase-deploy-sa.json
+          FIREBASE_DEPLOY_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEPLOY }}
+          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'cyberscout-prod' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_DEPLOY_SA" ]; then
+            echo "Missing FIREBASE_SERVICE_ACCOUNT_DEPLOY secret." >&2
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_DEPLOY_SA" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          npx firebase deploy --only firestore --project "$FIREBASE_PROJECT" --non-interactive
+
+  post-deploy-smoke:
+    name: Post-Deploy Smoke Check (Render)
+    needs: deploy-firestore
+    if: ${{ vars.RENDER_API_URL != '' && vars.RENDER_WEB_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Run post-deploy smoke test
+        env:
+          RENDER_API_URL: ${{ vars.RENDER_API_URL }}
+          RENDER_WEB_URL: ${{ vars.RENDER_WEB_URL }}
+        run: python scripts/post_deploy_smoke.py --wait-seconds 90

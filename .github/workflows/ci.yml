@@ -27,7 +27,7 @@ jobs:
           /tmp/gitleaks detect --source . --redact --verbose
 
   verify:
-    name: Lint, Typecheck, Audits, and Emulator Tests
+    name: Lint, Typecheck, Audits, Render Blueprint, CSP, and Emulator Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +60,9 @@ jobs:
           python -m packages.schemas.codegen_py --check
           npm run schemas:ts:check
 
+      - name: Validate Render Blueprint
+        run: python scripts/validate_render_blueprint.py
+
       - name: Python lint and typecheck
         run: |
           ruff check .
@@ -71,16 +74,48 @@ jobs:
           npm run typecheck
           npm run build
 
-      - name: Dependency vulnerability audits
+      - name: Check static bundle headers and CSP in headless Chrome
+        run: python scripts/check_static_csp.py
+
+      - name: Dependency vulnerability audits (blocking prod + web)
         run: |
           python -m pip_audit
           npm audit --omit=dev --audit-level=moderate
           npm audit --workspace=apps/web --audit-level=moderate
 
-      - name: Run Security Rules and Python tests on Firestore Emulator
+      - name: Full root npm audit report (non-blocking dev advisories)
+        continue-on-error: true
+        run: |
+          npm audit --json > npm-audit-root.json || true
+          npm audit | tee npm-audit-root.txt
+
+      - name: Upload root npm audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-root-report
+          path: |
+            npm-audit-root.json
+            npm-audit-root.txt
+
+      - name: Run Security Rules, Python tests, and Gunicorn smoke test on Emulator
         env:
           REQUIRE_EMULATOR: "1"
           FIREBASE_PROJECT_ID: demo-cyberscout
         run: |
-          npx firebase emulators:exec --only firestore --project demo-cyberscout \
-            "npm test --workspace=tests/rules && python -m pytest"
+          npx firebase emulators:exec --only firestore --project demo-cyberscout '
+            set -euo pipefail
+            npm test --workspace=tests/rules
+            python -m pytest
+            PORT=8000 gunicorn apps.api.wsgi:app --workers 1 --threads 4 --timeout 60 --bind 127.0.0.1:8000 &
+            GUNICORN_PID=$!
+            trap "kill $GUNICORN_PID 2>/dev/null || true" EXIT
+            for i in $(seq 1 20); do
+              if curl -fsS http://127.0.0.1:8000/health/live >/dev/null; then
+                break
+              fi
+              sleep 0.5
+            done
+            curl -fsS http://127.0.0.1:8000/health/live | grep -q "\"ok\""
+            curl -fsS http://127.0.0.1:8000/health/ready | grep -q "\"ready\""
+          '
