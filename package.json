@@ -20,5 +20,8 @@
   },
   "devDependencies": {
     "firebase-tools": "^15.37.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7"
   }
 }

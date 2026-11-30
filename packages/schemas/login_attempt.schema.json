@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/login_attempt.schema.json",
+  "title": "LoginAttempt",
+  "description": "Admin login rate-limit and lockout tracker stored at login_attempts/{key}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["key", "count", "firstAt", "schemaVersion"],
+  "properties": {
+    "key": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "count": { "type": "integer", "minimum": 0 },
+    "firstAt": { "type": "integer", "minimum": 0 },
+    "lockedUntil": { "type": ["integer", "null"], "minimum": 0 },
+    "schemaVersion": { "type": "integer", "minimum": 1, "default": 1 }
+  }
+}

@@ -4,3 +4,6 @@ gunicorn>=23.0,<26.0
 pydantic[email]>=2.10,<3.0
 firebase-admin>=6.6,<8.0
 jsonschema>=4.23,<5.0
+pyotp>=2.9,<3.0
+cryptography>=44.0,<51.0
+pyjwt>=2.10,<3.0

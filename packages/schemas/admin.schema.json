@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/admin.schema.json",
+  "title": "AdminAccount",
+  "description": "Privileged admin/editor account document stored at admins/{uid}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["uid", "email", "role", "status", "totp", "recoveryHashes", "createdAt", "schemaVersion"],
+  "properties": {
+    "uid": { "type": "string", "minLength": 1 },
+    "email": { "type": "string", "format": "email" },
+    "role": { "type": "string", "enum": ["admin", "editor"] },
+    "status": { "type": "string", "enum": ["active", "disabled"] },
+    "totp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["encryptedSecret"],
+      "properties": {
+        "encryptedSecret": { "type": "string", "minLength": 1 },
+        "lastUsedStep": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "recoveryHashes": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "schemaVersion": { "type": "integer", "minimum": 1, "default": 1 }
+  }
+}
