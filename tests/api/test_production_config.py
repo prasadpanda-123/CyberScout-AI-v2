@@ -37,11 +37,12 @@ def _sample_sa_json() -> str:
 
 
 def _valid_prod_env() -> dict[str, str]:
+    valid_fernet = base64.urlsafe_b64encode(b"test-fernet-key-32bytes-material").decode("ascii")
     return {
         "APP_ENV": "production",
         "FIREBASE_SERVICE_ACCOUNT_API": _sample_sa_json(),
         "ADMIN_TOKEN_SIGNING_KEY": "k9_AdminTokenSigningKey_StrongRandomValue_2026_v2",
-        "TOTP_ENCRYPTION_KEY": "f8_TotpEncryptionKey_StrongRandomValue_2026_v2",
+        "TOTP_ENCRYPTION_KEY": valid_fernet,
         "UNSUB_HMAC_KEY": "u7_UnsubHmacKey_StrongRandomValue_2026_v2",
         "ALLOWED_ORIGIN": "https://cyberscout-dev.web.app",
     }
@@ -87,6 +88,7 @@ def test_parse_service_account_supports_json_base64_and_file(
         ("ADMIN_TOKEN_SIGNING_KEY", "changeme_changeme_changeme_changeme_1234"),
         ("ADMIN_TOKEN_SIGNING_KEY", "a" * 40),
         ("TOTP_ENCRYPTION_KEY", "default"),
+        ("TOTP_ENCRYPTION_KEY", "not-a-valid-fernet-key-value-32chars"),
         ("UNSUB_HMAC_KEY", "placeholder_secret_value_for_testing_only"),
         ("ALLOWED_ORIGIN", "*"),
         ("ALLOWED_ORIGIN", "https://cyberscout-dev.web.app, *"),

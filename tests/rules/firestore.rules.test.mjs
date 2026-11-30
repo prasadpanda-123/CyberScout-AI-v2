@@ -131,11 +131,50 @@ describe('Firestore Security Rules', () => {
   describe('users/{uid}', () => {
     it('allows valid own profile creation and rejects forged or non-conforming fields', async () => {
       const anon = testEnv.unauthenticatedContext().firestore();
-      const alice = testEnv.authenticatedContext('alice', { email: 'alice@example.com' }).firestore();
-      const bob = testEnv.authenticatedContext('bob', { email: 'bob@example.com' }).firestore();
+      const alice = testEnv
+        .authenticatedContext('alice', { email: 'alice@example.com', email_verified: true })
+        .firestore();
+      const unverified = testEnv
+        .authenticatedContext('unverified', { email: 'unverified@example.com', email_verified: false })
+        .firestore();
+      const bob = testEnv
+        .authenticatedContext('bob', { email: 'bob@example.com', email_verified: true })
+        .firestore();
 
       await assertFails(setDoc(doc(anon, 'users/alice'), validUserPayload()));
       await assertFails(setDoc(doc(bob, 'users/alice'), validUserPayload()));
+      await assertFails(
+        setDoc(
+          doc(unverified, 'users/unverified'),
+          validUserPayload({
+            email: 'unverified@example.com',
+            consent: { announcements: false, digest: true, at: serverTimestamp() },
+          })
+        )
+      );
+      await assertFails(
+        setDoc(
+          doc(unverified, 'users/unverified'),
+          validUserPayload({
+            email: 'unverified@example.com',
+            consent: { announcements: true, digest: false, at: serverTimestamp() },
+          })
+        )
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(unverified, 'users/unverified'),
+          validUserPayload({
+            email: 'unverified@example.com',
+            consent: { announcements: false, digest: false, at: serverTimestamp() },
+          })
+        )
+      );
+      await assertFails(
+        updateDoc(doc(unverified, 'users/unverified'), {
+          consent: { announcements: false, digest: true, at: serverTimestamp() },
+        })
+      );
       await assertFails(setDoc(doc(alice, 'users/alice'), validUserPayload({ isAdmin: true })));
       await assertFails(setDoc(doc(alice, 'users/alice'), validUserPayload({ role: 'admin' })));
       await assertFails(setDoc(doc(alice, 'users/alice'), validUserPayload({ role: 'editor' })));
@@ -183,8 +222,12 @@ describe('Firestore Security Rules', () => {
       });
 
       const anon = testEnv.unauthenticatedContext().firestore();
-      const alice = testEnv.authenticatedContext('alice', { email: 'alice@example.com' }).firestore();
-      const bob = testEnv.authenticatedContext('bob', { email: 'bob@example.com' }).firestore();
+      const alice = testEnv
+        .authenticatedContext('alice', { email: 'alice@example.com', email_verified: true })
+        .firestore();
+      const bob = testEnv
+        .authenticatedContext('bob', { email: 'bob@example.com', email_verified: true })
+        .firestore();
 
       await assertSucceeds(getDoc(doc(alice, 'users/alice')));
       await assertFails(getDoc(doc(anon, 'users/alice')));

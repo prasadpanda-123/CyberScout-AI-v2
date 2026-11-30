@@ -36,7 +36,9 @@ service cloud.firestore {
         && consent.keys().hasAll(['announcements', 'digest', 'at'])
         && consent.announcements is bool
         && consent.digest is bool
-        && consent.at is timestamp;
+        && consent.at is timestamp
+        && ((!consent.announcements && !consent.digest)
+            || request.auth.token.email_verified == true);
     }
 
     function validPrefs(prefs) {

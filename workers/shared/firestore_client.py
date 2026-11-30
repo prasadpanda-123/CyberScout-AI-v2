@@ -1,4 +1,4 @@
-"""Firestore client factory for Emulator Suite and service accounts."""
+"""Firestore and Firebase Admin SDK client factory for Emulator Suite and service accounts."""
 
 from __future__ import annotations
 
@@ -19,6 +19,16 @@ from google.cloud import firestore
 DEFAULT_EMULATOR_PROJECT = "demo-cyberscout"
 REQUIRED_SA_FIELDS = ("type", "project_id", "private_key", "client_email")
 DEFAULT_RENDER_SA_FILE = Path("/etc/secrets/firebase-service-account-api.json")
+
+
+class _EmulatorCredential(credentials.Base):  # type: ignore[misc]
+    """Credential stub for Firebase Auth/Firestore emulators (never used in production)."""
+
+    def get_access_token(self) -> Any:
+        return credentials.AccessTokenInfo("owner", None)
+
+    def get_credential(self) -> Any:
+        return cast(Any, AnonymousCredentials)()
 
 
 @lru_cache(maxsize=4)
@@ -99,6 +109,40 @@ def resolve_service_account_source(env: dict[str, str] | os._Environ[str]) -> st
     return None
 
 
+def get_firebase_app() -> firebase_admin.App:
+    """Return initialized Firebase Admin App for emulator or service-account mode."""
+    emulator_mode = bool(
+        os.environ.get("FIRESTORE_EMULATOR_HOST") or os.environ.get("FIREBASE_AUTH_EMULATOR_HOST")
+    )
+    if emulator_mode:
+        project_id = os.environ.get("FIREBASE_PROJECT_ID", DEFAULT_EMULATOR_PROJECT)
+        app_name = f"cyberscout-emulator-{project_id}"
+        try:
+            return firebase_admin.get_app(app_name)
+        except ValueError:
+            return firebase_admin.initialize_app(
+                _EmulatorCredential(),
+                options={"projectId": project_id},
+                name=app_name,
+            )
+
+    sa_source = resolve_service_account_source(os.environ)
+    if not sa_source:
+        raise RuntimeError(
+            "Firebase credentials missing: set FIRESTORE_EMULATOR_HOST / "
+            "FIREBASE_AUTH_EMULATOR_HOST for emulator or FIREBASE_SERVICE_ACCOUNT_API / "
+            "FIREBASE_SERVICE_ACCOUNT_FILE / FIREBASE_SERVICE_ACCOUNT_WORKER."
+        )
+
+    app_name = "cyberscout-server"
+    try:
+        return firebase_admin.get_app(app_name)
+    except ValueError:
+        info = parse_service_account_source(sa_source)
+        cred = credentials.Certificate(info)
+        return firebase_admin.initialize_app(cred, name=app_name)
+
+
 def get_firestore_client() -> firestore.Client:
     """Return a Firestore client for the emulator or configured service account."""
     emulator_host = os.environ.get("FIRESTORE_EMULATOR_HOST")
@@ -106,21 +150,7 @@ def get_firestore_client() -> firestore.Client:
         project_id = os.environ.get("FIREBASE_PROJECT_ID", DEFAULT_EMULATOR_PROJECT)
         return _emulator_client(project_id, emulator_host)
 
-    sa_source = resolve_service_account_source(os.environ)
-    if not sa_source:
-        raise RuntimeError(
-            "Firestore credentials missing: set FIRESTORE_EMULATOR_HOST for emulator "
-            "or FIREBASE_SERVICE_ACCOUNT_API / FIREBASE_SERVICE_ACCOUNT_FILE / "
-            "FIREBASE_SERVICE_ACCOUNT_WORKER."
-        )
-
-    app_name = "cyberscout-server"
-    try:
-        app = firebase_admin.get_app(app_name)
-    except ValueError:
-        info = parse_service_account_source(sa_source)
-        cred = credentials.Certificate(info)
-        app = firebase_admin.initialize_app(cred, name=app_name)
+    app = get_firebase_app()
     return cast(firestore.Client, fb_firestore.client(app=app))
 
 

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+from cryptography.fernet import Fernet
+
 from workers.shared.firestore_client import (
     DEFAULT_RENDER_SA_FILE,
     parse_service_account_source,
@@ -50,6 +52,9 @@ class ApiSettings:
     allowed_origins: tuple[str, ...]
     service_account_info: dict[str, Any] | None
     secret_values: tuple[str, ...]
+    admin_token_signing_key: str
+    totp_encryption_key: str
+    unsub_hmac_key: str
 
 
 def is_production_mode(env: Mapping[str, str], test_config: Mapping[str, Any] | None) -> bool:
@@ -78,6 +83,16 @@ def validate_secret_value(name: str, value: str | None, min_len: int = MIN_SECRE
         raise ConfigError(f"Secret {name} uses a known insecure default value.")
     if len(set(cleaned)) < 6:
         raise ConfigError(f"Secret {name} has insufficient entropy.")
+    return cleaned
+
+
+def validate_fernet_key(name: str, value: str | None) -> str:
+    """Validate that a secret is a valid Fernet key."""
+    cleaned = validate_secret_value(name, value)
+    try:
+        Fernet(cleaned.encode("ascii"))
+    except Exception as exc:
+        raise ConfigError(f"Secret {name} must be a valid Fernet key.") from exc
     return cleaned
 
 
@@ -133,7 +148,6 @@ def load_api_settings(
     emulator_mode = bool(source_env.get("FIRESTORE_EMULATOR_HOST", "").strip())
     production_mode = is_production_mode(source_env, test_config)
 
-    # Always reject wildcard origins even in non-production.
     allowed_origins = parse_allowed_origins(
         source_env.get("ALLOWED_ORIGIN"),
         require_non_empty=production_mode,
@@ -142,14 +156,19 @@ def load_api_settings(
     secrets: list[str] = []
     sa_info: dict[str, Any] | None = None
 
+    admin_signing_key = source_env.get("ADMIN_TOKEN_SIGNING_KEY", "").strip()
+    totp_enc_key = source_env.get("TOTP_ENCRYPTION_KEY", "").strip()
+    unsub_key = source_env.get("UNSUB_HMAC_KEY", "").strip()
+
     if production_mode:
-        for var in REQUIRED_SECRET_VARS:
-            secrets.append(validate_secret_value(var, source_env.get(var)))
+        admin_signing_key = validate_secret_value("ADMIN_TOKEN_SIGNING_KEY", admin_signing_key)
+        totp_enc_key = validate_fernet_key("TOTP_ENCRYPTION_KEY", totp_enc_key)
+        unsub_key = validate_secret_value("UNSUB_HMAC_KEY", unsub_key)
+        secrets.extend([admin_signing_key, totp_enc_key, unsub_key])
         if not emulator_mode:
             sa_info = _load_api_service_account(source_env)
     else:
-        for var in (*REQUIRED_SECRET_VARS, "FIREBASE_SERVICE_ACCOUNT_API"):
-            val = source_env.get(var, "").strip()
+        for val in (admin_signing_key, totp_enc_key, unsub_key):
             if val:
                 secrets.append(val)
 
@@ -163,4 +182,7 @@ def load_api_settings(
         allowed_origins=allowed_origins,
         service_account_info=sa_info,
         secret_values=tuple(dict.fromkeys(secrets)),
+        admin_token_signing_key=admin_signing_key,
+        totp_encryption_key=totp_enc_key,
+        unsub_hmac_key=unsub_key,
     )
