@@ -16,7 +16,7 @@ DEFAULT_FIREBASE_JSON = REPO_ROOT / "firebase.json"
 
 CSP_TEMPLATE = (
     "default-src 'self'; "
-    "script-src 'self'; "
+    "script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; "
     "style-src 'self'; "
     "connect-src 'self' {api_origin} https://*.googleapis.com "
     "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "

@@ -51,7 +51,7 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
 ## ADR-007: Accepted Dev-Only `npm audit` Advisories (P0 Ruling 2)
 
 - **Context:** Root `npm audit` flags 20 transitive advisories (15 moderate, 5 high: `@grpc/grpc-js <=1.13.5` inside `firebase@13.4.0` / `@firebase/rules-unit-testing`, plus `re2`, `glob`, `minimatch`, `uuid`, `@opentelemetry/core` inside `firebase-tools@15.37.0`).
-- **Decision:** Accept these dev-only advisories temporarily without risky lockfile overrides; keep `npm audit --omit=dev --audit-level=moderate` and `npm audit --workspace=apps/web --audit-level=moderate` blocking in CI, and upload the full root `npm audit` report via a non-blocking CI step.
+- **Decision:** Override `@grpc/grpc-js` to fixed `^1.14.7` (eliminating all 4 high advisories across `apps/web` and `tests/rules`), and accept remaining dev-only moderate `firebase-tools` advisories temporarily without risky overrides; keep `npm audit --omit=dev --audit-level=moderate` and `npm audit --workspace=apps/web --audit-level=moderate` blocking in CI, and upload the full root `npm audit` report via a non-blocking CI step.
 - **Rationale:** Neither `firebase` emulator tooling nor `firebase-tools` ships in the `apps/web` static bundle or `apps/api` runtime.
 - **Review Date:** `2026-12-29` (30 days from `2026-11-29`), alongside Dependabot alerts.
 
@@ -74,7 +74,6 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
   - Enforce an initial JS gzipped bundle budget of `<= 250 KB` in CI (`scripts/check_bundle_budget.py`).
   - Set `ALLOWED_ORIGIN` on `cyberscout-api` to an explicit comma-separated allowlist (`https://<project>.web.app` and, if used, `https://<project>.firebaseapp.com`; never `*`).
   - Replace always-on 24/7 UptimeRobot keep-warm pings at launch with on-demand / active-campaign warm pings (`mail-dispatch.yml` curls `/health/live` before sending and every 10 min while a campaign is active), and ensure `/u/<token>` and `/webhooks/<provider>` are fast, idempotent, and cold-start tolerant.
-  - `.github/workflows/deploy-firebase.yml` gates automatic post-CI `workflow_run` deploys behind `vars.FIREBASE_DEPLOY_ENABLED == 'true'`, targets `cyberscout-dev` only for auto-deploys, removes any `cyberscout-prod` default (failing closed when `FIREBASE_PROJECT_ID` is unset), and requires manual `workflow_dispatch` with `confirm == 'prod'` plus a protected `production` GitHub Environment for prod deploys.
 
 ## ADR-010: Dependabot Grouping and Major-Upgrade Pinning
 
@@ -84,4 +83,19 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
   - Group all `minor` and `patch` updates into a single grouped PR per ecosystem (`npm-minor-and-patch`, `pip-minor-and-patch`, `actions-minor-and-patch`).
   - Ignore `version-update:semver-major` for `typescript`, `vite`, `eslint`, `@eslint/js`, `mypy`, `gunicorn`, and the pinned GitHub Actions (`actions/checkout`, `actions/setup-node`, `actions/setup-python`, `actions/setup-java`, `actions/upload-artifact`) until upgraded deliberately.
 - **Review Date:** `2027-02-28` (90 days from `2026-11-29`).
+
+## ADR-011: Deploy Gates, Dev-Only Auto-Deploy, and Protected Prod Environment
+
+- **Context:** Automatic `workflow_run` deploys must never fail before environment secrets exist or accidentally target production without explicit approval.
+- **Decision:**
+  - Gate automatic post-CI `workflow_run` deploys in `.github/workflows/deploy-firebase.yml` behind `vars.FIREBASE_DEPLOY_ENABLED == 'true'`, targeting `cyberscout-dev` / `dev` only.
+  - Remove any `cyberscout-prod` fallback default for `FIREBASE_PROJECT_ID`; fail closed if unset.
+  - Restrict `deploy-prod` strictly to manual `workflow_dispatch` with `target == 'prod'`, `confirm == 'prod'`, and the protected `production` GitHub Environment requiring manual approval.
+  - Grant the deploy service account least-privilege single-project roles only (`Firebase Rules Admin`, `Cloud Datastore Index Admin`, and `Firebase Hosting Admin`; never Owner or Editor).
+
+## ADR-012: reCAPTCHA v3 `script-src` Allowance for Firebase App Check (P1)
+
+- **Context:** Firebase App Check (`ReCaptchaV3Provider` in `@firebase/app-check`) dynamically loads `https://www.google.com/recaptcha/api.js` and `https://www.gstatic.com/recaptcha/` scripts at runtime. Under a strict `script-src 'self'` CSP, App Check initialization fails in browsers.
+- **Decision:** Keep the no-nonce, no-`unsafe-inline`, no-`unsafe-eval` CSP while scoping `script-src` explicitly to `'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/` in `scripts/sync_api_origin.py` and `firebase.json` (paired with `frame-src` allowing `https://www.google.com` and `https://recaptcha.google.com`). Also block enabling `users/{uid}.consent.announcements` or `.digest` until `request.auth.token.email_verified == true`.
+
 

@@ -45,6 +45,12 @@ Architecture overview (ADR-009):
    - Users browse Firestore directly and do not wake the API. Admin UI requests use timeout + backoff retries and display a `"waking server"` banner.
    - In P4, `mail-dispatch.yml` curls `/health/live` before sending and every 10 minutes while a campaign is active; `/u/<token>` and `/webhooks/<provider>` must remain fast, idempotent, and cold-start tolerant.
 
+6. **Bootstrap First Admin Locally (P1, No Public Setup Endpoint)**
+   - First create or sign in once with the admin email in Firebase Auth (`Authentication -> Users -> Add user`, verified email) or let `bootstrap_admin.py` provision the Auth user + `admins/{uid}` document.
+   - Using a **local gitignored** `cyberscout-api` service account file and the same `TOTP_ENCRYPTION_KEY` configured on Render:
+     - `FIREBASE_SERVICE_ACCOUNT_FILE=/path/to/local-gitignored-sa.json TOTP_ENCRYPTION_KEY=... python -m scripts.bootstrap_admin --email <admin-email> --role admin --prompt-password`
+   - Scan the printed `otpauth://` provisioning URI in your authenticator app and store the 10 single-use recovery codes offline (shown once).
+
 ---
 
 ## 2. Rollback Procedure

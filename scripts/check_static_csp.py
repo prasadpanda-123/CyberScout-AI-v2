@@ -382,7 +382,7 @@ def run_check(dist_dir: Path = DIST_DIR, firebase_json_path: Path = FIREBASE_JSO
                             events=events,
                         )
                         payload = json.loads(eval_res["result"]["value"])
-                        assert payload["heading"] == "CyberScout AI v2 Foundation", (
+                        assert payload["heading"] == "CyberScout AI v2", (
                             f"App failed to render on {route}: {payload}"
                         )
                         assert payload["violations"] == [], (

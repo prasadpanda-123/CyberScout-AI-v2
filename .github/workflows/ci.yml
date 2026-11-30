@@ -106,7 +106,7 @@ jobs:
           REQUIRE_EMULATOR: "1"
           FIREBASE_PROJECT_ID: demo-cyberscout
         run: |
-          npx firebase emulators:exec --only firestore --project demo-cyberscout '
+          npx firebase emulators:exec --only auth,firestore --project demo-cyberscout '
             set -euo pipefail
             npm test --workspace=tests/rules
             python -m pytest
