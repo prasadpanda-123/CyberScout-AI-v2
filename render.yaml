@@ -6,7 +6,7 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn apps.api.wsgi:app --workers 1 --threads 4 --timeout 60 --bind 0.0.0.0:$PORT
-    healthCheckPath: /health/ready
+    healthCheckPath: /health/live
     autoDeployTrigger: checksPass
     envVars:
       - key: PYTHON_VERSION

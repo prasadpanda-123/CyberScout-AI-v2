@@ -26,7 +26,7 @@ The v2 design keeps what was excellent in v1 (zero-trust verification, identity 
 | Firestore reads/writes/deletes | about 50k / 20k / 20k per day, 1 GiB storage | Snapshot shards, client caching, sharded recipient lists (sections 5, 8, 11) |
 | Cloud Functions, default Storage bucket | Blaze only | Workers on GitHub Actions; raw payloads kept compressed in a private data repo |
 | GitHub Actions | Unlimited on public repos; about 2,000 min/month if private. Scheduled runs pause after 60 days of repo inactivity | Keep the repo public (open source anyway) and add a monthly heartbeat commit |
-| Render free web service | Sleeps after 15 min idle (~1 min cold start), 512 MB RAM, 750 free instance hours/workspace/month, **5 GB/month pooled outbound bandwidth across all Render services** (suspends free services on exhaustion with no card) | Hosts `cyberscout-api` only; SPA moved to Firebase Hosting so static traffic cannot take down the API; no 24/7 uptime ping at launch |
+| Render free web service | Sleeps after 15 min idle (~1 min cold start), 512 MB RAM, 750 free instance hours/workspace/month, **5 GB/month pooled outbound bandwidth across all Render services** (suspends free services on exhaustion with no card) | Hosts `cyberscout-api` only; SPA moved to Firebase Hosting so static traffic cannot take down the API; no 24/7 uptime ping at launch; Render `healthCheckPath` uses `/health/live` (0 Firestore reads) |
 | Firebase Hosting (Spark) | Free, ~360 MB/day transfer (~10 GB/month), 10 GB storage | Immutable asset cache headers, `<= 250 KB` gzipped initial JS bundle budget, compact snapshots, client IndexedDB caching |
 | Email providers | Brevo about 300/day, Resend about 100/day, Mailjet about 200/day (verify) | Roughly 400 to 600 emails/day total: drives the digest frequency policy in section 8 |
 | Firebase Auth | Email/password and Google sign-in free; email verification and reset mails sent by Firebase free | No SMS, no Identity Platform MFA (paid) |
@@ -295,7 +295,7 @@ Users need no Flask for normal use; they read and write Firestore directly under
 
 | Method | Endpoint | Auth | Purpose |
 | --- | --- | --- | --- |
-| GET | `/health/live`, `/health/ready` | Public | Uptime ping (also keeps Render warm) |
+| GET | `/`, `/health/live`, `/health/ready` | Public | Root service identifier (`{"service": "cyberscout-api"}`), dependency-free liveness (`/health/live`, Render `healthCheckPath` + warm ping; 0 Firestore calls), and 60s-cached Firestore readiness (`/health/ready`) |
 | POST | `/auth/admin/login`, `/auth/admin/refresh`, `/auth/admin/logout` | ID token + TOTP | Admin session lifecycle |
 | GET/POST | `/u/<token>` | Signed token | One-click unsubscribe and preferences |
 | POST | `/webhooks/<provider>` | Provider signature | Bounce, complaint, unsubscribe events |
@@ -334,7 +334,7 @@ All admin endpoints validate input with schemas, enforce role, write an audit en
 - **Observability**: JSON logs with run and correlation IDs; `runs` documents hold stage metrics; admin health tiles show last run, quota burn, quarantine backlog, dead-letter count, bounce rate.
 - **Alerts** (email to admins plus push): pipeline failure, any stage error rate above 20%, Firestore reads above 80%, mail quota above 80%, bounce rate above 5%, five failed admin logins in 10 minutes, audit chain break, source failing 3 days in a row.
 - **Backups**: nightly Admin SDK export to gzipped JSONL, encrypted with `age`, pushed to the private `cyberscout-backups` repo. Retention: 30 daily and 12 weekly. Monthly restore drill into the emulator. Managed Firestore exports and PITR need Blaze, so this replaces them.
-- **Uptime**: no 24/7 uptime ping at launch (conserves Render's 750 free instance hours/month; users read Firestore directly). `/health/live` serves on-demand / active-campaign warm pings (`mail-dispatch.yml` every 10 min while active) and `/health/ready` checks Firestore connectivity for Render deploy readiness.
+- **Uptime & Health Check Split**: no 24/7 external uptime ping at launch (conserves Render's 750 free instance hours/month; users read Firestore directly). Render probes `healthCheckPath` roughly every ~5s while awake, so `render.yaml` points exclusively at `/health/live` (dependency-free, 0 Firestore reads; also used by `mail-dispatch.yml` every 10 min during active campaigns). `/health/ready` verifies Firestore connectivity via the cheapest missing-doc sentinel (`_health/ping`, noting every Firestore `.get()` costs 1 read even when missing) and caches its result in-process for 60s for explicit readiness checks.
 - **Runbooks** in `/docs/runbooks`: key rotation, provider outage, quota breach, suspected admin compromise (revoke sessions, rotate service accounts, verify audit chain), restore from backup.
 
 ## 13. Testing, CI/CD, Environments

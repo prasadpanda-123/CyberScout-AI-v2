@@ -6,6 +6,8 @@ import base64
 import binascii
 import json
 import os
+import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
@@ -154,11 +156,47 @@ def get_firestore_client() -> firestore.Client:
     return cast(firestore.Client, fb_firestore.client(app=app))
 
 
-def check_firestore_ready(timeout_seconds: float = 2.0) -> bool:
-    """Perform a lightweight read to confirm Firestore reachability."""
-    try:
-        client = get_firestore_client()
-        client.collection("meta").document("feed_version").get(timeout=timeout_seconds)
-    except Exception:
-        return False
-    return True
+READINESS_CACHE_TTL_SECONDS = 60.0
+_readiness_lock = threading.Lock()
+_readiness_cache: tuple[float, bool] | None = None
+
+
+def reset_firestore_ready_cache() -> None:
+    """Clear the cached Firestore readiness state (intended for tests)."""
+    global _readiness_cache
+    with _readiness_lock:
+        _readiness_cache = None
+
+
+def check_firestore_ready(
+    timeout_seconds: float = 2.0,
+    *,
+    cache_ttl_seconds: float = READINESS_CACHE_TTL_SECONDS,
+) -> bool:
+    """Confirm Firestore reachability using the cheapest possible read, cached 60s in-process.
+
+    Note on Spark quota: every Cloud Firestore ``get()`` costs 1 document read, even for a
+    missing document or empty query. Reading the minimal sentinel ``_health/ping`` avoids
+    transferring real document bytes, and caching the result for 60s guarantees ``/health/ready``
+    calls Firestore at most once per minute.
+    """
+    global _readiness_cache
+    now = time.monotonic()
+    with _readiness_lock:
+        if cache_ttl_seconds > 0 and _readiness_cache is not None:
+            cached_at, cached_ok = _readiness_cache
+            if now - cached_at < cache_ttl_seconds:
+                return cached_ok
+
+        try:
+            client = get_firestore_client()
+            # Every .get() costs 1 read even for a missing doc; empty sentinel _health/ping
+            # avoids payload transfer while the 60s TTL cache caps probes to <= 1 read/min.
+            client.collection("_health").document("ping").get(timeout=timeout_seconds)
+            ok = True
+        except Exception:
+            ok = False
+
+        if cache_ttl_seconds > 0:
+            _readiness_cache = (time.monotonic(), ok)
+        return ok

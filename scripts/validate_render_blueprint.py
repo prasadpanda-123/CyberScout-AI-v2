@@ -73,8 +73,8 @@ def validate_blueprint(
             errors.append("cyberscout-api region must be 'singapore'.")
         if api.get("plan") != "free":
             errors.append("cyberscout-api plan must be 'free'.")
-        if api.get("healthCheckPath") != "/health/ready":
-            errors.append("cyberscout-api healthCheckPath must be '/health/ready'.")
+        if api.get("healthCheckPath") != "/health/live":
+            errors.append("cyberscout-api healthCheckPath must be '/health/live'.")
         if api.get("autoDeployTrigger") != "checksPass":
             errors.append("cyberscout-api autoDeployTrigger must be 'checksPass'.")
         api_env = _env_map(api)

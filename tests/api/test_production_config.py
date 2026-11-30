@@ -234,10 +234,10 @@ def test_proxy_fix_trusts_exactly_one_hop() -> None:
         headers={
             "X-Forwarded-For": "198.51.100.99, 203.0.113.10",
             "X-Forwarded-Proto": "https",
-            "X-Forwarded-Host": "cyberscout-api.onrender.com",
+            "X-Forwarded-Host": "api.example.com",
         },
     )
     assert resp.status_code == 200
     assert captured["scheme"] == "https"
-    assert captured["host"] == "cyberscout-api.onrender.com"
+    assert captured["host"] == "api.example.com"
     assert captured["remote_addr"] == "203.0.113.10"

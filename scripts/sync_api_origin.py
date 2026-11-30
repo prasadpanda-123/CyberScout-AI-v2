@@ -78,8 +78,9 @@ def sync_firebase_csp(
     config_path: Path = DEFAULT_CONFIG_PATH,
     firebase_json_path: Path = DEFAULT_FIREBASE_JSON,
     check_only: bool = False,
+    write_config: bool = False,
 ) -> str:
-    """Ensure firebase.json CSP connect-src matches the canonical API origin."""
+    """Sync firebase.json CSP connect-src (and optionally deployment.config.json) to API origin."""
     resolved_origin = resolve_api_origin(api_origin, config_path=config_path)
     expected_csp = build_csp(resolved_origin)
     firebase_data = json.loads(firebase_json_path.read_text(encoding="utf-8"))
@@ -95,6 +96,13 @@ def sync_firebase_csp(
             )
         return resolved_origin
 
+    if write_config:
+        config_path.write_text(
+            json.dumps({"apiOrigin": resolved_origin}, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
     csp_entry["value"] = expected_csp
     firebase_json_path.write_text(
         json.dumps(firebase_data, indent=2) + "\n",
@@ -105,12 +113,23 @@ def sync_firebase_csp(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync or check API origin in firebase.json CSP.")
+    parser = argparse.ArgumentParser(
+        description="Sync or check API origin in deployment.config.json and firebase.json CSP."
+    )
     parser.add_argument("--origin", default=None, help="Explicit API origin override.")
+    parser.add_argument(
+        "--write-config",
+        action="store_true",
+        help="Persist resolved API origin into deployment.config.json as well as firebase.json.",
+    )
     parser.add_argument("--check", action="store_true", help="Fail if firebase.json CSP drifted.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
     parser.add_argument("--firebase-json", type=Path, default=DEFAULT_FIREBASE_JSON)
     args = parser.parse_args()
+
+    if args.check and args.write_config:
+        print("ERROR: --check and --write-config cannot be used together.", file=sys.stderr)
+        return 2
 
     try:
         origin = sync_firebase_csp(
@@ -118,6 +137,7 @@ def main() -> int:
             config_path=args.config,
             firebase_json_path=args.firebase_json,
             check_only=args.check,
+            write_config=args.write_config,
         )
     except (ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

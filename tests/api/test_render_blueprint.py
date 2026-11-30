@@ -45,6 +45,16 @@ def test_render_yaml_validates_api_only_and_rejects_static_site(tmp_path: Path) 
     errors = validate_blueprint(bad_yaml)
     assert any("Static sites must not be hosted on Render" in e for e in errors)
 
+    ready_probe_yaml = tmp_path / "render-ready.yaml"
+    ready_probe_yaml.write_text(
+        Path("render.yaml").read_text(encoding="utf-8").replace(
+            "healthCheckPath: /health/live", "healthCheckPath: /health/ready"
+        ),
+        encoding="utf-8",
+    )
+    ready_errors = validate_blueprint(ready_probe_yaml)
+    assert any("healthCheckPath must be '/health/live'" in e for e in ready_errors)
+
 
 def test_firebase_hosting_headers_and_single_origin_sync(tmp_path: Path) -> None:
     blocks, spa_rewrite = load_hosting_rules()
@@ -57,12 +67,15 @@ def test_firebase_hosting_headers_and_single_origin_sync(tmp_path: Path) -> None
     assert root_headers["Cache-Control"] == "no-cache"
     assert "https://cyberscout-dev.firebaseapp.com" in root_headers["Content-Security-Policy"]
 
-    # Sync check against repo config passes.
-    assert sync_firebase_csp(check_only=True) == "https://cyberscout-api.onrender.com"
+    # Sync check against canonical deployment.config.json passes without hardcoding URLs here.
+    expected_origin = json.loads(Path("deployment.config.json").read_text(encoding="utf-8"))[
+        "apiOrigin"
+    ]
+    assert sync_firebase_csp(check_only=True) == expected_origin
 
     # Custom Render URL suffix updates CSP connect-src in firebase.json and detects drift.
     cfg = tmp_path / "deployment.config.json"
-    cfg.write_text('{"apiOrigin": "https://cyberscout-api.onrender.com"}', encoding="utf-8")
+    cfg.write_text(json.dumps({"apiOrigin": expected_origin}), encoding="utf-8")
     fb = tmp_path / "firebase.json"
     fb.write_text(Path("firebase.json").read_text(encoding="utf-8"), encoding="utf-8")
 
@@ -74,6 +87,19 @@ def test_firebase_hosting_headers_and_single_origin_sync(tmp_path: Path) -> None
 
     with pytest.raises(RuntimeError, match="out of sync"):
         sync_firebase_csp(config_path=cfg, firebase_json_path=fb, check_only=True)
+
+    # --write-config persists the updated origin into deployment.config.json as well.
+    assert (
+        sync_firebase_csp(
+            api_origin=custom,
+            config_path=cfg,
+            firebase_json_path=fb,
+            write_config=True,
+        )
+        == custom
+    )
+    assert json.loads(cfg.read_text(encoding="utf-8")) == {"apiOrigin": custom}
+    assert sync_firebase_csp(config_path=cfg, firebase_json_path=fb, check_only=True) == custom
 
 
 def test_bundle_budget_check_passes_and_rejects_oversize(tmp_path: Path) -> None:

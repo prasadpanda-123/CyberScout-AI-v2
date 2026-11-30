@@ -2,7 +2,7 @@
 
 Architecture overview (ADR-009):
 - **Firebase Hosting (Spark, free):** Serves `apps/web/dist` with SPA rewrite (`** -> /index.html`), strict no-nonce CSP, security headers, and cache rules configured in [firebase.json](../firebase.json). Isolates static-site traffic from Render's pooled workspace bandwidth limit.
-- **`cyberscout-api` (Render Web Service, Free, Singapore):** Runs `gunicorn apps.api.wsgi:app --workers 1 --threads 4 --timeout 60 --bind 0.0.0.0:$PORT` with `PYTHON_VERSION=3.12.10` from [render.yaml](../render.yaml).
+- **`cyberscout-api` (Render Web Service, Free, Singapore):** Runs `gunicorn apps.api.wsgi:app --workers 1 --threads 4 --timeout 60 --bind 0.0.0.0:$PORT` with `PYTHON_VERSION=3.12.10` and `healthCheckPath: /health/live` from [render.yaml](../render.yaml).
 - **Firebase Backend (`cyberscout-dev` / `cyberscout-prod`):** Used for Auth, Firestore, Hosting, App Check, and FCM. Deployed via `firebase deploy --only hosting,firestore` (`dev` alias until P6).
 - **GitHub Actions:** Runs CI gates (`<= 250 KB` gzipped initial JS budget, CSP/header check, origin sync check, emulator tests), deploys Hosting + Firestore, and runs scheduled/manual workers.
 
@@ -19,7 +19,7 @@ Architecture overview (ADR-009):
 
 2. **Create Render API Service from Blueprint**
    - In Render Dashboard, select **New -> Blueprint** and connect this repository (`branch: main`, [render.yaml](../render.yaml) deploys `cyberscout-api` only).
-   - Note the assigned Render URL (e.g. `https://cyberscout-api.onrender.com`, or suffixed if taken).
+   - Note the assigned Render URL (which may carry a random suffix if the base service name is taken) and sync [deployment.config.json](../deployment.config.json) + [firebase.json](../firebase.json) via `python scripts/sync_api_origin.py --origin <RENDER_URL> --write-config`.
    - Set all `sync: false` variables prompted for `cyberscout-api`:
      - `FIREBASE_SERVICE_ACCOUNT_API` (raw JSON or base64-encoded JSON) *or* mount a Render Secret File at `/etc/secrets/firebase-service-account-api.json` and set `FIREBASE_SERVICE_ACCOUNT_FILE=/etc/secrets/firebase-service-account-api.json`.
      - `ADMIN_TOKEN_SIGNING_KEY` (>= 32 random chars)
@@ -31,7 +31,7 @@ Architecture overview (ADR-009):
    - Repository Variable `FIREBASE_PROJECT_ID` (for `dev`): set to `cyberscout-dev` (**no default** in workflow; deploy fails closed if unset, and auto-deploy rejects non-dev targets).
    - Repository Variable `FIREBASE_DEPLOY_ENABLED`: set to `'true'` only when you want automatic post-CI `workflow_run` deploys to `dev` enabled (default disabled/unset so CI stays green before provisioning).
    - Protected GitHub Environment `production`: configure **Required reviewers** (your approval) and set environment-scoped `FIREBASE_SERVICE_ACCOUNT_DEPLOY`, `FIREBASE_PROJECT_ID=cyberscout-prod`, `API_ORIGIN`, and `VITE_FIREBASE_*`. Production deploys only run via manual `workflow_dispatch` with `target=prod` and `confirm=prod`.
-   - Repository Variable `API_ORIGIN` (optional if using default in [deployment.config.json](../deployment.config.json)): set to the exact `cyberscout-api` URL from step 2. `deploy-firebase.yml` uses this single value for both `VITE_API_BASE_URL` and `firebase.json` CSP `connect-src`.
+   - Repository Variable `API_ORIGIN` (defaults to `apiOrigin` in [deployment.config.json](../deployment.config.json)): set to the exact deployed `cyberscout-api` URL from step 2. Both `apps/web/vite.config.ts` (`VITE_API_BASE_URL`) and `scripts/sync_api_origin.py` (`firebase.json` CSP `connect-src`) derive from this single canonical source without hardcoding it elsewhere.
    - Repository Variables for web build: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APPCHECK_SITE_KEY`.
    - Repository Secret `FIREBASE_SERVICE_ACCOUNT_DEPLOY` (`dev` project): JSON key for deploying Hosting + Firestore to `dev`.
    - Optional Variables `RENDER_API_URL` and `FIREBASE_WEB_URL`: enables post-deploy smoke checks in `.github/workflows/deploy-firebase.yml`.
@@ -40,8 +40,9 @@ Architecture overview (ADR-009):
    - In **Firebase Console -> Authentication -> Settings -> Authorized domains**, verify `<project>.web.app` and `<project>.firebaseapp.com` (and any custom domain) are listed.
    - In **Google reCAPTCHA admin (App Check)**, add `<project>.web.app` and `<project>.firebaseapp.com`.
 
-5. **API Warm Policy (No 24/7 Uptime Ping at Launch)**
-   - **Do NOT configure a 24/7 uptime ping** at launch; keeping the free web service continuously warm consumes ~744 of the 750 free instance hours/workspace/month.
+5. **API Warm Policy & Health Check Split (No 24/7 Uptime Ping at Launch)**
+   - **Do NOT configure a 24/7 uptime ping** at launch; keeping the free web service continuously warm consumes ~744 of the 750 free instance hours/workspace/month (plus keeps Render probing `healthCheckPath` ~every 5s nonstop).
+   - **Health check split:** [render.yaml](../render.yaml) sets `healthCheckPath: /health/live` (dependency-free, **0 Firestore reads**). `/health/ready` is reserved for manual/deploy readiness verification: it executes a single sentinel read (`_health/ping`) and caches the result **60s in-process** (every Firestore `.get()` costs 1 read even for a missing doc). `GET /` returns `{"service": "cyberscout-api"}` (`200`) to prevent 404 probe noise without exposing versions or internals.
    - Users browse Firestore directly and do not wake the API. Admin UI requests use timeout + backoff retries and display a `"waking server"` banner.
    - In P4, `mail-dispatch.yml` curls `/health/live` before sending and every 10 minutes while a campaign is active; `/u/<token>` and `/webhooks/<provider>` must remain fast, idempotent, and cold-start tolerant.
 
@@ -67,5 +68,5 @@ Architecture overview (ADR-009):
 | Resource | Free / Spark / Hobby Limit | Impact & Mitigation |
 | --- | --- | --- |
 | Render Hobby outbound bandwidth | **5 GB/month pooled across ALL Render services**; suspends free services on exhaustion (no payment method) | SPA moved to Firebase Hosting so static traffic cannot consume Render bandwidth or take down `cyberscout-api`. |
-| Render Free Web Service | **512 MB RAM**; sleeps after **15 min** idle (~1 min cold start); **750 free instance hours/workspace/month** | `gunicorn --workers 1 --threads 4 --timeout 60` keeps memory low; no 24/7 keep-warm ping at launch; `mail-dispatch.yml` warms `/health/live` only during active campaigns; client retries + `"waking server"` UI. |
+| Render Free Web Service | **512 MB RAM**; sleeps after **15 min** idle (~1 min cold start); **750 free instance hours/workspace/month** | `gunicorn --workers 1 --threads 4 --timeout 60` keeps memory low; `healthCheckPath: /health/live` makes 0 Firestore calls during ~5s Render probes while `/health/ready` caches its `_health/ping` read for 60s; no 24/7 keep-warm ping at launch; `mail-dispatch.yml` warms `/health/live` only during active campaigns; client retries + `"waking server"` UI. |
 | Firebase Hosting (Spark) | **~360 MB/day** (~10 GB/month) transfer; **10 GB** storage; temporarily disables on quota breach | Enforced `<= 250 KB` gzipped initial JS bundle budget in CI, `immutable` cache on `/assets/**`, compact `feed_snapshots`, and IndexedDB caching. |

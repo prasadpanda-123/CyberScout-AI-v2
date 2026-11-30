@@ -89,14 +89,19 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         )
         return response
 
+    @app.get("/")
+    def root_index() -> tuple[Response, int]:
+        """Minimal service identifier so root HTTP probes do not log 404s."""
+        return jsonify({"service": "cyberscout-api"}), 200
+
     @app.get("/health/live")
     def health_live() -> tuple[Response, int]:
-        """Instant dependency-free liveness probe."""
+        """Instant dependency-free liveness probe (Render healthCheckPath; 0 Firestore calls)."""
         return jsonify({"status": "ok"}), 200
 
     @app.get("/health/ready")
     def health_ready() -> tuple[Response, int]:
-        """Readiness probe verifying Firestore reachability with bounded timeout."""
+        """Readiness probe verifying Firestore reachability (cached 60s in-process)."""
         if not check_firestore_ready(timeout_seconds=2.0):
             return jsonify({"status": "not_ready", "reason": "firestore_unreachable"}), 503
         mode = "emulator" if settings.emulator_mode else "cloud"
