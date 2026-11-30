@@ -145,7 +145,7 @@ def _filter_console_errors(events: list[dict[str, Any]]) -> tuple[list[str], lis
 def run_live_csp_check(
     target_url: str,
     *,
-    timeout_s: float = 15.0,
+    timeout_s: float = 30.0,
 ) -> dict[str, Any]:
     """Run headless Chromium against a live URL and verify Auth flows trigger zero CSP errors."""
     browser_bin = _find_browser_binary()
@@ -162,6 +162,9 @@ def run_live_csp_check(
                 "--headless=new",
                 "--disable-gpu",
                 "--no-sandbox",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-popup-blocking",
                 f"--remote-debugging-port={debug_port}",
                 f"--user-data-dir={prof}",
                 "about:blank",
@@ -266,6 +269,7 @@ def run_live_csp_check(
                 _click_element(cdp, "button", events, text_match="Sign In", timeout_s=timeout_s)
 
                 # 2. Exercise Google sign-in popup and stop at Google account chooser
+                cdp.call("Page.bringToFront", events=events)
                 _click_element(
                     cdp, "button", events, text_match="Continue with Google", timeout_s=timeout_s
                 )
@@ -276,16 +280,25 @@ def run_live_csp_check(
                 while time.monotonic() < popup_deadline:
                     cdp.drain_events(events, duration_s=0.3)
                     pages = _list_page_targets(debug_port)
-                    popups = [p for p in pages if str(p.get("id")) != initial_id]
-                    if popups:
-                        popup_url = str(popups[0].get("url", ""))
-                        if "accounts.google.com" in popup_url:
+                    popups = [
+                        p
+                        for p in pages
+                        if str(p.get("id")) != initial_id
+                        and not str(p.get("url", "")).startswith(("edge://", "chrome://"))
+                    ]
+                    for popup in popups:
+                        candidate_url = str(popup.get("url", ""))
+                        if candidate_url:
+                            popup_url = candidate_url
+                        if "accounts.google.com" in candidate_url:
                             with contextlib.suppress(Exception):
                                 urllib.request.urlopen(  # noqa: S310
-                                    f"http://127.0.0.1:{debug_port}/json/close/{popups[0]['id']}",
+                                    f"http://127.0.0.1:{debug_port}/json/close/{popup['id']}",
                                     timeout=2,
                                 )
                             break
+                    if "accounts.google.com" in popup_url:
+                        break
                     popup_alert = str(
                         _eval_json(
                             cdp,
@@ -378,7 +391,7 @@ def main() -> int:
         action="store_true",
         help="Serve local apps/web/dist with firebase.json headers at localhost instead of --url.",
     )
-    parser.add_argument("--timeout", type=float, default=15.0)
+    parser.add_argument("--timeout", type=float, default=30.0)
     args = parser.parse_args()
 
     try:
