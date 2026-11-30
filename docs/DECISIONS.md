@@ -93,9 +93,17 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
   - Restrict `deploy-prod` strictly to manual `workflow_dispatch` with `target == 'prod'`, `confirm == 'prod'`, and the protected `production` GitHub Environment requiring manual approval.
   - Grant the deploy service account least-privilege single-project roles only (`Firebase Rules Admin`, `Cloud Datastore Index Admin`, and `Firebase Hosting Admin`; never Owner or Editor).
 
-## ADR-012: reCAPTCHA v3 `script-src` Allowance for Firebase App Check (P1)
+## ADR-012: Strict No-Nonce CSP Allowances for App Check & Firebase Auth (P1)
 
-- **Context:** Firebase App Check (`ReCaptchaV3Provider` in `@firebase/app-check`) dynamically loads `https://www.google.com/recaptcha/api.js` and `https://www.gstatic.com/recaptcha/` scripts at runtime. Under a strict `script-src 'self'` CSP, App Check initialization fails in browsers.
-- **Decision:** Keep the no-nonce, no-`unsafe-inline`, no-`unsafe-eval` CSP while scoping `script-src` explicitly to `'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/` in `scripts/sync_api_origin.py` and `firebase.json` (paired with `frame-src` allowing `https://www.google.com` and `https://recaptcha.google.com`). Also block enabling `users/{uid}.consent.announcements` or `.digest` until `request.auth.token.email_verified == true`.
+- **Context:** Firebase App Check (`ReCaptchaV3Provider` in `@firebase/app-check`) dynamically loads `https://www.google.com/recaptcha/api.js` and `https://www.gstatic.com/recaptcha/` scripts, and Firebase Auth popup/redirect OAuth (`signInWithPopup` / `signInWithRedirect` in `@firebase/auth`) dynamically loads Google's GAPI loader `https://apis.google.com/js/api.js` (plus `gapi.iframes` chunks under `https://apis.google.com`). A `script-src 'self'` policy blocks both flows and raises `auth/internal-error`.
+- **Decision:**
+  - Keep the strict no-nonce, no-`unsafe-inline`, no-`unsafe-eval` CSP generated from `deployment.config.json` into `firebase.json` by `scripts/sync_api_origin.py`:
+    - `script-src`: `'self' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/`
+    - `frame-src`: `'self' https://accounts.google.com https://cyberscout-dev.firebaseapp.com https://cyberscout-prod.firebaseapp.com https://www.google.com https://recaptcha.google.com` (`'self'` also supports same-origin `/__/auth/iframe` per Firebase Auth redirect best practices)
+    - `connect-src`: `'self' {api_origin} https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com` (`*.googleapis.com` covers `identitytoolkit`, `securetoken`, `firestore`, `content.googleapis.com`, `www.googleapis.com`, and `content-firebaseappcheck.googleapis.com`)
+    - `img-src`: `'self' data:` (no third-party user avatar `<img>` is rendered in UI; add `https://*.googleusercontent.com` only if user avatar rendering is introduced later)
+  - Note: post-account-selection OAuth callback completion in a signed-in Google session remains unverified automatically (`scripts/check_live_csp.py` stops at the Google account chooser).
+  - Also block enabling `users/{uid}.consent.announcements` or `.digest` until `request.auth.token.email_verified == true`.
+
 
 

@@ -181,4 +181,4 @@ jobs:
         env:
           RENDER_API_URL: ${{ vars.RENDER_API_URL }}
           FIREBASE_WEB_URL: ${{ vars.FIREBASE_WEB_URL }}
-        run: python scripts/post_deploy_smoke.py --api-url "$RENDER_API_URL" --web-url "$FIREBASE_WEB_URL" --wait-seconds 90
+        run: python scripts/post_deploy_smoke.py --api-url "$RENDER_API_URL" --web-url "$FIREBASE_WEB_URL" --wait-seconds 90 --check-live-csp

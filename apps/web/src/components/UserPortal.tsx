@@ -271,6 +271,7 @@ export default function UserPortal() {
                 Display Name
                 <input
                   type="text"
+                  autoComplete="name"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
@@ -283,6 +284,7 @@ export default function UserPortal() {
               Email
               <input
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -296,6 +298,7 @@ export default function UserPortal() {
                 Password
                 <input
                   type="password"
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                   required
                   minLength={6}
                   value={password}

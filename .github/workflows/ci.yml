@@ -70,10 +70,11 @@ jobs:
           ruff check .
           mypy
 
-      - name: Web lint, typecheck, build, and bundle budget
+      - name: Web lint, typecheck, unit tests, build, and bundle budget
         run: |
           npm run lint
           npm run typecheck
+          npm test --workspace=apps/web
           npm run build
           python scripts/check_bundle_budget.py
 

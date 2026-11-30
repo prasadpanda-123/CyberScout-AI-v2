@@ -257,6 +257,7 @@ export default function AdminPortal() {
               <input
                 type="text"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 required
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
@@ -269,6 +270,7 @@ export default function AdminPortal() {
               Single-Use Recovery Code
               <input
                 type="text"
+                autoComplete="off"
                 required
                 value={recoveryCode}
                 onChange={(e) => setRecoveryCode(e.target.value)}
@@ -327,6 +329,7 @@ export default function AdminPortal() {
               <input
                 type="text"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 required
                 value={stepUpCode}
                 onChange={(e) => setStepUpCode(e.target.value)}

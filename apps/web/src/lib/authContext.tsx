@@ -13,14 +13,8 @@ import {
   type User,
 } from 'firebase/auth';
 import { getFirebaseServices, isFirebaseConfigured } from './firebase';
+import { getAuthErrorCode, mapAuthErrorMessage } from './authErrors';
 import { AuthContext, type AuthContextValue } from './authStore';
-
-function getAuthErrorCode(err: unknown): string {
-  if (typeof err === 'object' && err !== null && 'code' in err) {
-    return String((err as { code?: unknown }).code ?? '');
-  }
-  return '';
-}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const services = useMemo(() => getFirebaseServices(), []);
@@ -43,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const requireAuth = useCallback(() => {
     if (!services) {
-      throw new Error('Authentication service is not configured.');
+      throw new Error('Sign-in is temporarily unavailable. Please try again.');
     }
     return services.auth;
   }, [services]);
@@ -56,15 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(cred.user);
         setEmailVerified(cred.user.emailVerified);
       } catch (err) {
-        const code = getAuthErrorCode(err);
-        if (code === 'auth/too-many-requests') {
-          throw new Error('Too many login attempts. Please wait and try again.');
-        }
-        if (code === 'auth/network-request-failed') {
-          throw new Error('Network error while signing in. Please try again.');
-        }
-        // Generic error to prevent account/email enumeration
-        throw new Error('Invalid email or password.');
+        throw new Error(mapAuthErrorMessage(err, 'signin'));
       }
     },
     [requireAuth]
@@ -83,18 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(cred.user);
         setEmailVerified(cred.user.emailVerified);
       } catch (err) {
-        const code = getAuthErrorCode(err);
-        if (code === 'auth/weak-password') {
-          throw new Error('Password must be at least 6 characters.');
-        }
-        if (code === 'auth/invalid-email') {
-          throw new Error('Please enter a valid email address.');
-        }
-        if (code === 'auth/email-already-in-use') {
-          // Avoid confirming account ownership beyond generic registration failure
-          throw new Error('Unable to create account with that email address.');
-        }
-        throw new Error('Unable to create account right now. Please try again.');
+        throw new Error(mapAuthErrorMessage(err, 'signup'));
       }
     },
     [requireAuth]
@@ -103,9 +78,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async () => {
     const auth = requireAuth();
     const provider = new GoogleAuthProvider();
-    const cred = await signInWithPopup(auth, provider);
-    setUser(cred.user);
-    setEmailVerified(cred.user.emailVerified);
+    try {
+      const cred = await signInWithPopup(auth, provider);
+      setUser(cred.user);
+      setEmailVerified(cred.user.emailVerified);
+    } catch (err) {
+      throw new Error(mapAuthErrorMessage(err, 'google'));
+    }
   }, [requireAuth]);
 
   const sendPasswordReset = useCallback(
@@ -119,11 +98,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await sendPasswordResetEmail(auth, cleaned);
       } catch (err) {
         const code = getAuthErrorCode(err);
-        if (code === 'auth/network-request-failed') {
-          throw new Error('Network error while requesting password reset.');
-        }
-        if (code === 'auth/too-many-requests') {
-          throw new Error('Too many requests. Please wait before trying again.');
+        if (
+          code === 'auth/network-request-failed' ||
+          code === 'auth/internal-error' ||
+          code === 'auth/too-many-requests'
+        ) {
+          throw new Error(mapAuthErrorMessage(err, 'reset'));
         }
         // Suppress auth/user-not-found to prevent account enumeration
       }
@@ -137,7 +117,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!auth.currentUser) {
       throw new Error('Sign in to request a verification email.');
     }
-    await sendEmailVerification(auth.currentUser);
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err) {
+      throw new Error(mapAuthErrorMessage(err, 'verify'));
+    }
   }, [requireAuth]);
 
   const refreshUser = useCallback(async () => {
@@ -147,9 +131,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setEmailVerified(false);
       return false;
     }
-    await reload(current);
-    // Refresh Firebase ID token so Firestore Security Rules observe updated email_verified claim
-    await current.getIdToken(true);
+    try {
+      await reload(current);
+      // Refresh Firebase ID token so Firestore Security Rules observe updated email_verified claim
+      await current.getIdToken(true);
+    } catch (err) {
+      throw new Error(mapAuthErrorMessage(err, 'verify'));
+    }
     setUser(auth.currentUser);
     const verified = Boolean(auth.currentUser?.emailVerified);
     setEmailVerified(verified);
@@ -158,7 +146,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = useCallback(async () => {
     const auth = requireAuth();
-    await signOut(auth);
+    try {
+      await signOut(auth);
+    } catch (err) {
+      throw new Error(mapAuthErrorMessage(err, 'signout'));
+    }
     setUser(null);
     setEmailVerified(false);
   }, [requireAuth]);
