@@ -14,7 +14,8 @@ Architecture overview (ADR-009):
    - Create `cyberscout-dev` (already aliased as `dev` in [.firebaserc](../.firebaserc)) and `cyberscout-prod` on the **Spark (free)** plan.
    - Enable **Firestore Database**, **Firebase Hosting**, and **Firebase Auth** (Email/Password + Google).
    - Enable **App Check** (reCAPTCHA v3) and obtain the web SDK public config (`VITE_FIREBASE_*`).
-   - Create separate least-privilege service accounts (`api`, `worker`, and `FIREBASE_SERVICE_ACCOUNT_DEPLOY` with Hosting + Firestore deploy permissions).
+   - Create separate least-privilege service accounts (`api`, `worker`, and a per-project deploy service account `FIREBASE_SERVICE_ACCOUNT_DEPLOY`):
+     - Grant the deploy service account **Firebase Rules Admin** (`roles/firebaserules.admin`) and **Cloud Datastore Index Admin** (`roles/datastore.indexAdmin`) — plus **Firebase Hosting Admin** (`roles/firebasehosting.admin`) for Hosting deploys — **scoped to that one project only**. **Never grant Owner or Editor.**
 
 2. **Create Render API Service from Blueprint**
    - In Render Dashboard, select **New -> Blueprint** and connect this repository (`branch: main`, [render.yaml](../render.yaml) deploys `cyberscout-api` only).
@@ -26,10 +27,13 @@ Architecture overview (ADR-009):
      - `UNSUB_HMAC_KEY` (>= 32 random chars)
      - `ALLOWED_ORIGIN`: comma-separated Hosting origins, e.g. `https://cyberscout-dev.web.app,https://cyberscout-dev.firebaseapp.com` (**never** `*`).
 
-3. **Configure Single API Origin & Firebase Web Variables in GitHub**
+3. **Configure Single API Origin, GitHub Environments & Deploy Gates**
+   - Repository Variable `FIREBASE_PROJECT_ID` (for `dev`): set to `cyberscout-dev` (**no default** in workflow; deploy fails closed if unset, and auto-deploy rejects non-dev targets).
+   - Repository Variable `FIREBASE_DEPLOY_ENABLED`: set to `'true'` only when you want automatic post-CI `workflow_run` deploys to `dev` enabled (default disabled/unset so CI stays green before provisioning).
+   - Protected GitHub Environment `production`: configure **Required reviewers** (your approval) and set environment-scoped `FIREBASE_SERVICE_ACCOUNT_DEPLOY`, `FIREBASE_PROJECT_ID=cyberscout-prod`, `API_ORIGIN`, and `VITE_FIREBASE_*`. Production deploys only run via manual `workflow_dispatch` with `target=prod` and `confirm=prod`.
    - Repository Variable `API_ORIGIN` (optional if using default in [deployment.config.json](../deployment.config.json)): set to the exact `cyberscout-api` URL from step 2. `deploy-firebase.yml` uses this single value for both `VITE_API_BASE_URL` and `firebase.json` CSP `connect-src`.
    - Repository Variables for web build: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APPCHECK_SITE_KEY`.
-   - Repository Secret `FIREBASE_SERVICE_ACCOUNT_DEPLOY`: JSON key for deploying Hosting + Firestore (`dev` alias until P6).
+   - Repository Secret `FIREBASE_SERVICE_ACCOUNT_DEPLOY` (`dev` project): JSON key for deploying Hosting + Firestore to `dev`.
    - Optional Variables `RENDER_API_URL` and `FIREBASE_WEB_URL`: enables post-deploy smoke checks in `.github/workflows/deploy-firebase.yml`.
 
 4. **Authorize Hosting Domains in Firebase**

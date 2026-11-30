@@ -74,7 +74,7 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
   - Enforce an initial JS gzipped bundle budget of `<= 250 KB` in CI (`scripts/check_bundle_budget.py`).
   - Set `ALLOWED_ORIGIN` on `cyberscout-api` to an explicit comma-separated allowlist (`https://<project>.web.app` and, if used, `https://<project>.firebaseapp.com`; never `*`).
   - Replace always-on 24/7 UptimeRobot keep-warm pings at launch with on-demand / active-campaign warm pings (`mail-dispatch.yml` curls `/health/live` before sending and every 10 min while a campaign is active), and ensure `/u/<token>` and `/webhooks/<provider>` are fast, idempotent, and cold-start tolerant.
-  - `.github/workflows/deploy-firebase.yml` deploys `hosting,firestore` using the `dev` alias (`cyberscout-dev`) until P6.
+  - `.github/workflows/deploy-firebase.yml` gates automatic post-CI `workflow_run` deploys behind `vars.FIREBASE_DEPLOY_ENABLED == 'true'`, targets `cyberscout-dev` only for auto-deploys, removes any `cyberscout-prod` default (failing closed when `FIREBASE_PROJECT_ID` is unset), and requires manual `workflow_dispatch` with `confirm == 'prod'` plus a protected `production` GitHub Environment for prod deploys.
 
 ## ADR-010: Dependabot Grouping and Major-Upgrade Pinning
 

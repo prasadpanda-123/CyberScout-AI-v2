@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import yaml
 from werkzeug.serving import make_server
 
 import apps.api.app as api_app_mod
@@ -132,3 +133,22 @@ def test_post_deploy_smoke_passes_against_local_wsgi_and_firebase_headers(
         api_srv.shutdown()
         web_srv.shutdown()
         web_srv.server_close()
+
+
+def test_deploy_firebase_workflow_enforces_gates_and_fail_closed_defaults() -> None:
+    wf_text = Path(".github/workflows/deploy-firebase.yml").read_text(encoding="utf-8")
+    assert "cyberscout-prod" not in wf_text
+
+    wf = yaml.safe_load(wf_text)
+    jobs = wf["jobs"]
+
+    dev_job = jobs["deploy-dev"]
+    assert "vars.FIREBASE_DEPLOY_ENABLED == 'true'" in dev_job["if"]
+    assert "github.event.workflow_run.conclusion == 'success'" in dev_job["if"]
+    assert "github.event.inputs.target == 'dev'" in dev_job["if"]
+
+    prod_job = jobs["deploy-prod"]
+    assert prod_job["environment"] == "production"
+    assert "github.event_name == 'workflow_dispatch'" in prod_job["if"]
+    assert "github.event.inputs.target == 'prod'" in prod_job["if"]
+    assert "github.event.inputs.confirm == 'prod'" in prod_job["if"]
