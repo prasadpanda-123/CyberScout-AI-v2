@@ -99,7 +99,7 @@ This document records binding engineering decisions for CyberScout AI v2. Where 
 - **Decision:**
   - Keep the strict no-nonce, no-`unsafe-inline`, no-`unsafe-eval` CSP generated from `deployment.config.json` into `firebase.json` by `scripts/sync_api_origin.py`:
     - `script-src`: `'self' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/`
-    - `frame-src`: `'self' https://accounts.google.com https://cyberscout-dev.firebaseapp.com https://cyberscout-prod.firebaseapp.com https://www.google.com https://recaptcha.google.com` (`'self'` also supports same-origin `/__/auth/iframe` per Firebase Auth redirect best practices)
+    - `frame-src`: `'self' https://accounts.google.com https://<target-project>.firebaseapp.com https://www.google.com https://recaptcha.google.com` (generated per environment by `scripts/sync_api_origin.py`, so `cyberscout-dev` includes only `cyberscout-dev.firebaseapp.com` and `cyberscout-prod` is injected only in prod builds; `'self'` also supports same-origin `/__/auth/iframe`)
     - `connect-src`: `'self' {api_origin} https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com` (`*.googleapis.com` covers `identitytoolkit`, `securetoken`, `firestore`, `content.googleapis.com`, `www.googleapis.com`, and `content-firebaseappcheck.googleapis.com`)
     - `img-src`: `'self' data:` (no third-party user avatar `<img>` is rendered in UI; add `https://*.googleusercontent.com` only if user avatar rendering is introduced later)
   - Note: post-account-selection OAuth callback completion in a signed-in Google session remains unverified automatically (`scripts/check_live_csp.py` stops at the Google account chooser).

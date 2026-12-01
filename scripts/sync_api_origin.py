@@ -1,11 +1,13 @@
-"""Single source of truth for API origin -> Vite build env & firebase.json CSP connect-src."""
+"""Single source of truth for API origin & per-env Firebase origins -> Vite + firebase.json CSP."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -13,6 +15,9 @@ from urllib.parse import urlparse
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = REPO_ROOT / "deployment.config.json"
 DEFAULT_FIREBASE_JSON = REPO_ROOT / "firebase.json"
+DEFAULT_FIREBASE_PROJECT = "cyberscout-dev"
+_PROJECT_ALIAS_MAP = {"dev": "cyberscout-dev"}
+_PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{2,62}$")
 
 CSP_TEMPLATE = (
     "default-src 'self'; "
@@ -22,8 +27,8 @@ CSP_TEMPLATE = (
     "connect-src 'self' {api_origin} https://*.googleapis.com "
     "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "
     "https://firestore.googleapis.com; "
-    "frame-src 'self' https://accounts.google.com https://cyberscout-dev.firebaseapp.com "
-    "https://cyberscout-prod.firebaseapp.com https://www.google.com https://recaptcha.google.com; "
+    "frame-src 'self' https://accounts.google.com {firebase_frame_origins} "
+    "https://www.google.com https://recaptcha.google.com; "
     "img-src 'self' data:; "
     "object-src 'none'; "
     "base-uri 'self'; "
@@ -44,6 +49,15 @@ def normalize_api_origin(raw: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+def _normalize_auth_domain_origin(raw: str) -> str:
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned or "*" in cleaned:
+        raise ValueError(f"Invalid Firebase authDomain: {raw!r}")
+    if "://" not in cleaned:
+        cleaned = f"https://{cleaned}"
+    return normalize_api_origin(cleaned)
+
+
 def resolve_api_origin(
     origin_override: str | None = None,
     config_path: Path = DEFAULT_CONFIG_PATH,
@@ -58,9 +72,59 @@ def resolve_api_origin(
     return normalize_api_origin(str(data["apiOrigin"]))
 
 
-def build_csp(api_origin: str) -> str:
+def resolve_firebase_frame_origins(
+    firebase_project: str | None = None,
+    auth_domain: str | None = None,
+    *,
+    config_path: Path = DEFAULT_CONFIG_PATH,
+) -> tuple[str, ...]:
+    """Resolve per-environment Firebase auth frame-src origins (never mixing dev & prod)."""
+    raw_project = (firebase_project or "").strip()
+    if not raw_project:
+        for env_key in ("FIREBASE_PROJECT_ID", "VITE_FIREBASE_PROJECT_ID"):
+            candidate = os.environ.get(env_key, "").strip()
+            # Ignore local emulator project IDs when rendering Firebase Hosting CSP headers.
+            if candidate and not candidate.startswith("demo-"):
+                raw_project = candidate
+                break
+    if not raw_project and config_path.is_file():
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+        raw_project = str(data.get("firebaseProject", "")).strip()
+    if not raw_project:
+        raw_project = DEFAULT_FIREBASE_PROJECT
+
+    resolved_project = _PROJECT_ALIAS_MAP.get(raw_project, raw_project)
+    if not _PROJECT_ID_RE.match(resolved_project):
+        raise ValueError(f"Invalid Firebase project ID: {raw_project!r}")
+
+    origins = [f"https://{resolved_project}.firebaseapp.com"]
+
+    raw_domain = (auth_domain if auth_domain is not None else "").strip()
+    if not raw_domain:
+        raw_domain = os.environ.get("VITE_FIREBASE_AUTH_DOMAIN", "").strip()
+    if raw_domain:
+        domain_origin = _normalize_auth_domain_origin(raw_domain)
+        if domain_origin not in origins:
+            origins.append(domain_origin)
+
+    return tuple(origins)
+
+
+def build_csp(
+    api_origin: str,
+    *,
+    firebase_frame_origins: Sequence[str] | None = None,
+) -> str:
     """Render the strict no-nonce Content-Security-Policy header for Firebase Hosting."""
-    return CSP_TEMPLATE.format(api_origin=normalize_api_origin(api_origin))
+    frame_origins = (
+        tuple(firebase_frame_origins)
+        if firebase_frame_origins is not None
+        else (f"https://{DEFAULT_FIREBASE_PROJECT}.firebaseapp.com",)
+    )
+    return CSP_TEMPLATE.format(
+        api_origin=normalize_api_origin(api_origin),
+        firebase_frame_origins=" ".join(frame_origins),
+    )
 
 
 def _find_csp_entry(firebase_data: dict[str, Any]) -> dict[str, str]:
@@ -76,14 +140,21 @@ def _find_csp_entry(firebase_data: dict[str, Any]) -> dict[str, str]:
 def sync_firebase_csp(
     *,
     api_origin: str | None = None,
+    firebase_project: str | None = None,
+    auth_domain: str | None = None,
     config_path: Path = DEFAULT_CONFIG_PATH,
     firebase_json_path: Path = DEFAULT_FIREBASE_JSON,
     check_only: bool = False,
     write_config: bool = False,
 ) -> str:
-    """Sync firebase.json CSP connect-src (and optionally deployment.config.json) to API origin."""
+    """Sync firebase.json CSP connect-src/frame-src (and optionally deployment.config.json)."""
     resolved_origin = resolve_api_origin(api_origin, config_path=config_path)
-    expected_csp = build_csp(resolved_origin)
+    frame_origins = resolve_firebase_frame_origins(
+        firebase_project,
+        auth_domain,
+        config_path=config_path,
+    )
+    expected_csp = build_csp(resolved_origin, firebase_frame_origins=frame_origins)
     firebase_data = json.loads(firebase_json_path.read_text(encoding="utf-8"))
     csp_entry = _find_csp_entry(firebase_data)
     current_csp = str(csp_entry.get("value", ""))
@@ -91,7 +162,7 @@ def sync_firebase_csp(
     if check_only:
         if current_csp != expected_csp:
             raise RuntimeError(
-                "firebase.json CSP connect-src is out of sync with API origin.\n"
+                "firebase.json CSP is out of sync with API origin / target Firebase project.\n"
                 f"Expected: {expected_csp}\n"
                 f"Actual:   {current_csp}"
             )
@@ -115,9 +186,19 @@ def sync_firebase_csp(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Sync or check API origin in deployment.config.json and firebase.json CSP."
+        description="Sync or check API origin and per-env Firebase origins in firebase.json CSP."
     )
     parser.add_argument("--origin", default=None, help="Explicit API origin override.")
+    parser.add_argument(
+        "--firebase-project",
+        default=None,
+        help="Target Firebase project ID for frame-src (defaults to cyberscout-dev).",
+    )
+    parser.add_argument(
+        "--auth-domain",
+        default=None,
+        help="Optional explicit Firebase authDomain to allow in frame-src.",
+    )
     parser.add_argument(
         "--write-config",
         action="store_true",
@@ -135,6 +216,8 @@ def main() -> int:
     try:
         origin = sync_firebase_csp(
             api_origin=args.origin,
+            firebase_project=args.firebase_project,
+            auth_domain=args.auth_domain,
             config_path=args.config,
             firebase_json_path=args.firebase_json,
             check_only=args.check,

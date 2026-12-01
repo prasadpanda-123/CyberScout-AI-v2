@@ -65,7 +65,10 @@ def test_firebase_hosting_headers_and_single_origin_sync(tmp_path: Path) -> None
     assert asset_headers["Cache-Control"] == "public, max-age=31536000, immutable"
     root_headers = resolve_headers_for_path(blocks, "/")
     assert root_headers["Cache-Control"] == "no-cache"
-    assert "https://cyberscout-dev.firebaseapp.com" in root_headers["Content-Security-Policy"]
+    dev_csp = root_headers["Content-Security-Policy"]
+    assert "https://cyberscout-dev.firebaseapp.com" in dev_csp
+    assert "cyberscout-prod" not in dev_csp
+    assert "cyberscout-prod" not in Path("firebase.json").read_text(encoding="utf-8")
 
     # Sync check against canonical deployment.config.json passes without hardcoding URLs here.
     expected_origin = json.loads(Path("deployment.config.json").read_text(encoding="utf-8"))[
@@ -100,6 +103,22 @@ def test_firebase_hosting_headers_and_single_origin_sync(tmp_path: Path) -> None
     )
     assert json.loads(cfg.read_text(encoding="utf-8")) == {"apiOrigin": custom}
     assert sync_firebase_csp(config_path=cfg, firebase_json_path=fb, check_only=True) == custom
+
+    # Prod target injects only prod origins into frame-src and excludes dev origins.
+    sync_firebase_csp(
+        api_origin=custom,
+        firebase_project="cyberscout-prod",
+        config_path=cfg,
+        firebase_json_path=fb,
+    )
+    prod_csp = json.loads(fb.read_text(encoding="utf-8"))["hosting"]["headers"][0]["headers"][0][
+        "value"
+    ]
+    assert "https://cyberscout-prod.firebaseapp.com" in prod_csp
+    assert "cyberscout-dev" not in prod_csp
+    assert prod_csp == build_csp(
+        custom, firebase_frame_origins=("https://cyberscout-prod.firebaseapp.com",)
+    )
 
 
 def test_bundle_budget_check_passes_and_rejects_oversize(tmp_path: Path) -> None:
