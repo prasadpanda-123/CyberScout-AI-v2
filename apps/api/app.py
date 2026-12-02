@@ -9,6 +9,7 @@ from typing import Any
 
 from flask import Flask, Response, g, jsonify, request
 from google.cloud.firestore_v1.base_query import FieldFilter
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from apps.api.auth import (
@@ -280,13 +281,29 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         admin: AuthenticatedAdmin = g.admin
         body = request.get_json(silent=True) or {}
         new_role = body.get("role")
+        db = get_firestore_client()
         if new_role not in {"admin", "editor"}:
+            append_audit_entry(
+                db,
+                actor=f"{admin.role}:{admin.uid}",
+                action="admin.role_change",
+                target=f"admins/{target_uid}",
+                outcome="failure",
+                metadata={"reason": "invalid_role"},
+            )
             return jsonify({"error": "invalid_role"}), 400
 
-        db = get_firestore_client()
         ref = db.collection("admins").document(target_uid)
         snap = ref.get()
         if not snap.exists:
+            append_audit_entry(
+                db,
+                actor=f"{admin.role}:{admin.uid}",
+                action="admin.role_change",
+                target=f"admins/{target_uid}",
+                outcome="failure",
+                metadata={"reason": "not_found"},
+            )
             return jsonify({"error": "not_found"}), 404
 
         ref.update({"role": new_role})
@@ -321,5 +338,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             metadata={"revokedCount": revoked_count},
         )
         return jsonify({"revokedCount": revoked_count}), 200
+
+    @app.errorhandler(Exception)
+    def _handle_unexpected_error(exc: Exception) -> tuple[Response, int]:
+        if isinstance(exc, HTTPException):
+            code = exc.code or 500
+            return jsonify({"error": f"http_{code}"}), code
+        logger.error(
+            "unhandled_exception",
+            extra={
+                "request_id": getattr(g, "request_id", None),
+                "method": request.method,
+                "path": request.path,
+            },
+        )
+        return jsonify({"error": "internal_error"}), 500
 
     return app

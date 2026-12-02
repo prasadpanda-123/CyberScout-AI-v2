@@ -27,6 +27,7 @@ from workers.shared.firestore_client import get_firebase_app, get_firestore_clie
 ACCESS_TOKEN_TTL_SECONDS = 900  # 15 minutes
 SESSION_MAX_LIFETIME_SECONDS = 28800  # 8 hours
 STEP_UP_MAX_AGE_SECONDS = 300  # 5 minutes
+ADMIN_AUTH_TIME_MAX_AGE_SECONDS = 300  # 5 minutes
 LOCKOUT_WINDOW_SECONDS = 600  # 10 minutes
 LOCKOUT_MAX_ATTEMPTS = 5
 LOCKOUT_DURATION_SECONDS = 900  # 15 minutes
@@ -315,12 +316,16 @@ def _get_signing_and_fernet_keys() -> tuple[str, str]:
 
 
 def verify_firebase_id_token(id_token: str) -> dict[str, Any]:
-    """Verify Firebase Auth ID token against Firebase Auth or Emulator."""
+    """Verify Firebase Auth ID token (including revocation/disabled check)."""
     if not id_token or not isinstance(id_token, str):
         raise AuthServiceError(401, "invalid_credentials")
     try:
         app = get_firebase_app()
-        claims: dict[str, Any] = fb_auth.verify_id_token(id_token, app=app)
+        claims: dict[str, Any] = fb_auth.verify_id_token(
+            id_token,
+            app=app,
+            check_revoked=True,
+        )
     except Exception as exc:
         raise AuthServiceError(401, "invalid_credentials") from exc
     return claims
@@ -358,6 +363,38 @@ def authenticate_admin_login(
 
     uid_key = f"uid:{uid}"
     _run_lockout_check(db, uid_key)
+
+    if claims.get("email_verified") is not True:
+        record_failed_attempt(db, ip_key)
+        record_failed_attempt(db, uid_key)
+        append_audit_entry(
+            db,
+            actor=f"user:{uid}",
+            action="admin.login",
+            target=f"admins/{uid}",
+            outcome="denied",
+            metadata={"reason": "unverified_email"},
+        )
+        raise AuthServiceError(401, "invalid_credentials")
+
+    auth_time = claims.get("auth_time")
+    now_ts = _now_ts()
+    if (
+        not isinstance(auth_time, int)
+        or (now_ts - auth_time) > ADMIN_AUTH_TIME_MAX_AGE_SECONDS
+        or auth_time > now_ts + 60
+    ):
+        record_failed_attempt(db, ip_key)
+        record_failed_attempt(db, uid_key)
+        append_audit_entry(
+            db,
+            actor=f"user:{uid}",
+            action="admin.login",
+            target=f"admins/{uid}",
+            outcome="denied",
+            metadata={"reason": "stale_auth_time"},
+        )
+        raise AuthServiceError(401, "invalid_credentials")
 
     admin_snap = db.collection("admins").document(uid).get()
     if not admin_snap.exists:

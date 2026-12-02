@@ -299,8 +299,8 @@ Users need no Flask for normal use; they read and write Firestore directly under
 | POST | `/auth/admin/login`, `/auth/admin/refresh`, `/auth/admin/logout` | ID token + TOTP | Admin session lifecycle |
 | GET/POST | `/u/<token>` | Signed token | One-click unsubscribe and preferences |
 | POST | `/webhooks/<provider>` | Provider signature | Bounce, complaint, unsubscribe events |
-| GET | `/me/export` | User ID token | Download own data (JSON) |
-| POST | `/me/delete` | User ID token | Delete Auth user and all owned data |
+| GET | `/me/export` | User ID token | Download own data (JSON) `(P5)` |
+| POST | `/me/delete` | User ID token | Delete Auth user and all owned data `(P5)` |
 | GET/POST | `/admin/api/runs`, `/runs/{id}`, `/runs/trigger` | Admin | Pipeline control and telemetry |
 | CRUD | `/admin/api/sources`, `/opportunities`, `/candidates/quarantine` | Admin or Editor | Source health, moderation, quarantine decisions |
 | CRUD | `/admin/api/users`, `/admins` | Admin | List, disable, delete users; invite or revoke admins |
@@ -368,7 +368,7 @@ Sizing: S about 1 week, M about 2 to 3 weeks, L about 4 weeks of part-time effor
 | P2 Pipeline core | M | Job runner, stage registry, GitHub/CTFtime/RSS collectors, normalize, dedupe, scoring, snapshots, link health | Full run end-to-end in under 15 min; crash mid-run resumes without duplicates |
 | P3 AI discovery and verification | M | Tavily, Firecrawl, classifier with failover, injection defences, rule engine, golden set, quarantine UI, re-verification | Golden set gate met (under 1% false approve); injection corpus passes |
 | P4 Email system | L | Providers, quota ledger, campaigns, shards, dispatcher, unsubscribe, webhooks, digests | Broadcast to 500 test recipients completes across a simulated quota pause with zero duplicates; unsubscribe and bounce suppress correctly |
-| P5 Frontend | L | User portal, admin portal, PWA, push, preference center | Lighthouse and a11y budgets met; all journeys work with a cold Render container |
+| P5 Frontend | L | User portal, admin portal, `/me/export` & `/me/delete`, PWA, push, preference center | Lighthouse and a11y budgets met; all journeys work with a cold Render container |
 | P6 Hardening and launch | M | Backups and restore drill, alerts, runbooks, security checklist, load check on quotas, soft launch | Restore drill passes; checklist signed off; quota alarms fire in a test |
 
 Build order matters: P1 before anything user-facing, and P2 before P3, so the pipeline is validated on high-signal API sources before tackling fragile HTML ones.

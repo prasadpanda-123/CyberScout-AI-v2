@@ -447,3 +447,65 @@ def test_unverified_email_blocked_from_consent_gated_helper() -> None:
         )
         is False
     )
+
+
+def test_admin_login_enforces_check_revoked_email_verified_and_fresh_auth_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _require_emulators_or_skip()
+    _clear_emulators()
+    _configure_api_env(monkeypatch)
+
+    boot = bootstrap_admin(
+        email="strict-admin@example.com",
+        password="StrongPassword!2026",
+        role="admin",
+    )
+    secret = _extract_totp_secret(boot.provisioning_uri)
+    fb_app = get_firebase_app()
+    totp = pyotp.TOTP(secret)
+
+    app = create_app({"TESTING": True})
+    client = app.test_client()
+
+    # 1. Unverified email rejected 401
+    fb_auth.update_user(boot.uid, email_verified=False, app=fb_app)
+    token_unverified = _sign_in_emulator_user("strict-admin@example.com", "StrongPassword!2026")
+    resp_unverified = client.post(
+        "/auth/admin/login",
+        json={"idToken": token_unverified, "totpCode": totp.at(int(time.time()) - 30)},
+    )
+    assert resp_unverified.status_code == 401
+    assert resp_unverified.get_json() == {"error": "invalid_credentials"}
+    fb_auth.update_user(boot.uid, email_verified=True, app=fb_app)
+
+    # 2. Stale auth_time (> 5 minutes old) rejected 401
+    fresh_token = _sign_in_emulator_user("strict-admin@example.com", "StrongPassword!2026")
+    real_verify = fb_auth.verify_id_token
+
+    def _stale_verify(id_tok: str, app: Any = None, check_revoked: bool = False) -> Any:
+        claims = real_verify(id_tok, app=app, check_revoked=check_revoked)
+        claims["auth_time"] = int(time.time()) - 301
+        return claims
+
+    monkeypatch.setattr("apps.api.auth.fb_auth.verify_id_token", _stale_verify)
+    resp_stale = client.post(
+        "/auth/admin/login",
+        json={"idToken": fresh_token, "totpCode": totp.now()},
+    )
+    assert resp_stale.status_code == 401
+    assert resp_stale.get_json() == {"error": "invalid_credentials"}
+    monkeypatch.undo()
+    _configure_api_env(monkeypatch)
+
+    # 3. Revoked ID token (check_revoked=True) rejected 401 after revoke_refresh_tokens
+    pre_revoke_token = _sign_in_emulator_user("strict-admin@example.com", "StrongPassword!2026")
+    # Advance 1s so tokens_valid_after_timestamp > token iat
+    time.sleep(1.1)
+    fb_auth.revoke_refresh_tokens(boot.uid, app=fb_app)
+    resp_revoked = client.post(
+        "/auth/admin/login",
+        json={"idToken": pre_revoke_token, "totpCode": totp.at(int(time.time()) + 30)},
+    )
+    assert resp_revoked.status_code == 401
+    assert resp_revoked.get_json() == {"error": "invalid_credentials"}
