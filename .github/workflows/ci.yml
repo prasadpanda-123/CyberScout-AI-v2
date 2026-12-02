@@ -84,6 +84,7 @@ jobs:
       - name: Dependency vulnerability audits (blocking prod + web)
         run: |
           python -m pip_audit
+          python -m pip_audit -r requirements-worker.lock
           npm audit --omit=dev --audit-level=moderate
           npm audit --workspace=apps/web --audit-level=moderate
 

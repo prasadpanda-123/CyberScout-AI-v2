@@ -616,7 +616,35 @@ def test_pipeline_workflow_yaml_invariants() -> None:
     assert "30 18 * * *" in crons
     assert "0 0 1 * *" in crons
     assert "workflow_dispatch" in on_block
+    assert "pull_request" not in on_block and "pull_request_target" not in on_block
     assert wf["concurrency"]["cancel-in-progress"] is False
-    assert wf["permissions"]["contents"] == "read"
-    assert wf["jobs"]["run-pipeline"]["timeout-minutes"] == 30
-    assert wf["jobs"]["heartbeat"]["permissions"]["contents"] == "write"
+    assert wf["permissions"] == {}
+    assert "env" not in wf
+
+    run_job = wf["jobs"]["run-pipeline"]
+    assert run_job["timeout-minutes"] == 30
+    assert run_job["permissions"] == {"contents": "read"}
+    assert "env" not in run_job
+    assert any(
+        "--require-hashes" in str(s.get("run", ""))
+        and "requirements-worker.lock" in str(s.get("run", ""))
+        for s in run_job["steps"]
+    )
+    sa_steps = [
+        s
+        for s in run_job["steps"]
+        if "FIREBASE_SERVICE_ACCOUNT_WORKER" in str(s.get("env", {}))
+    ]
+    assert len(sa_steps) == 1
+
+    hb_job = wf["jobs"]["heartbeat"]
+    assert hb_job["permissions"] == {"contents": "write"}
+    assert "FIREBASE_SERVICE_ACCOUNT_WORKER" not in str(hb_job)
+    hb_run = "\n".join(str(s.get("run", "")) for s in hb_job["steps"])
+    assert "git push origin heartbeat" in hb_run
+    assert "git push origin main" not in hb_run
+
+    codeowners = (REPO_ROOT / ".github" / "CODEOWNERS").read_text("utf-8")
+    assert ".github/workflows/**" in codeowners
+    assert "/scripts/**" in codeowners
+    assert "/workers/**" in codeowners

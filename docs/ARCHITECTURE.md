@@ -117,7 +117,7 @@ Collections are top-level unless noted. 'Client' means access through Security R
 - The app loads 5 snapshot shards (5 reads) instead of thousands of documents, checks `meta/feed_version` (1 read) before refetching, and caches in IndexedDB.
 - Search is client-side with MiniSearch over the compact snapshot. This is free, instant, and avoids Algolia.
 - Composite indexes are declared in `firestore.indexes.json` and deployed from CI.
-- Raw collector payloads are preserved gzipped in the private `cyberscout-data` repo; Firestore holds only `rawRef` (path plus SHA-256).
+- Raw collector payloads are preserved gzipped in the private `cyberscout-data` repo (`P3`); Firestore holds only `rawRef` (path plus SHA-256) and never raw payloads (1 GiB cap). In `P2`, only summarized fields and content hashes (`markdownHash`/`pageHash`) are written.
 
 ## 6. Security Architecture
 
@@ -172,7 +172,7 @@ Every rule has a unit test in the emulator (read other user's doc, escalate role
 
 - **App Check** (reCAPTCHA v3, free) on Firestore and Auth to stop abuse of the public Firebase API key.
 - **CSP**: strict no-nonce policy (`default-src 'self'`, `script-src 'self' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/`, `style-src 'self'`, no `unsafe-inline`, `connect-src` derived from the single API origin source + Google/Firebase endpoints, `frame-src` allowing `'self'`, Google sign-in, `<project>.firebaseapp.com`, and reCAPTCHA, `frame-ancestors 'none'`); Firebase Hosting (`firebase.json`) serves CSP, HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and cache headers. CORS on Flask allows only an explicit comma-separated `ALLOWED_ORIGIN` list (`https://<project>.web.app` and optional `https://<project>.firebaseapp.com`; never `*`).
-- **Audit chain**: `hash = SHA256(prevHash + canonical_json(entry))`. Written server-side only via the shared audit library (`workers/shared/audit`), serialized by a Firestore transaction on `audit_head`, and verified by an admin button and a nightly job. The head hash is committed to `cyberscout-data` daily (external anchor).
+- **Audit chain**: `hash = SHA256(prevHash + canonical_json(entry))`. Written server-side only via the shared audit library (`workers/shared/audit`), serialized by a Firestore transaction on `audit_head`, and verified by an admin button and a nightly job. The head hash is committed to `cyberscout-data` daily as an external anchor (`P6`).
 - **Secrets**: GitHub Actions secrets and Render env vars / Secret Files (`/etc/secrets/...`) only. Separate service accounts for API and workers, rotated every 90 days. API fails closed on missing/weak secrets at boot. Never in logs (JSON logger redaction filter).
 - **Email safety**: HTTPS provider APIs only (Brevo, Mailjet, Resend; no SMTP fallback). Templates rendered in a sandboxed Jinja2 environment, admin HTML sanitized with an allowlist, CR/LF stripped from subjects and headers, unsubscribe links HMAC-signed with no open redirects.
 - **Enumeration**: password reset and login return generic errors; Firebase handles user throttling.
@@ -366,10 +366,10 @@ Sizing: S about 1 week, M about 2 to 3 weeks, L about 4 weeks of part-time effor
 | P0 Foundations | S | Monorepo, Firebase projects, emulator config, shared schemas (JSON Schema to TS and Pydantic types), CI skeleton, baseline rules | `pytest` and rules tests green in CI against the emulator |
 | P1 Identity and security | M | User auth and profile, admin bootstrap CLI, TOTP login, admin tokens, audit chain, App Check, CSP | Every rule tested; privilege-escalation tests fail as expected; chain verify passes |
 | P2 Pipeline core | M | Job runner, stage registry, GitHub/CTFtime/RSS collectors, normalize, dedupe, scoring, snapshots, link health | Full run end-to-end in under 15 min; crash mid-run resumes without duplicates |
-| P3 AI discovery and verification | M | Tavily, Firecrawl, classifier with failover, injection defences, rule engine, golden set, quarantine UI, re-verification | Golden set gate met (under 1% false approve); injection corpus passes |
+| P3 AI discovery and verification | M | Tavily, Firecrawl, classifier with failover, injection defences, rule engine, golden set, quarantine UI, re-verification, gzipped raw payload archiving to `cyberscout-data` (`rawRef` path + SHA-256 in Firestore) | Golden set gate met (under 1% false approve); injection corpus passes |
 | P4 Email system | L | Providers, quota ledger, campaigns, shards, dispatcher, unsubscribe, webhooks, digests | Broadcast to 500 test recipients completes across a simulated quota pause with zero duplicates; unsubscribe and bounce suppress correctly |
 | P5 Frontend | L | User portal, admin portal, `/me/export` & `/me/delete`, PWA, push, preference center | Lighthouse and a11y budgets met; all journeys work with a cold Render container |
-| P6 Hardening and launch | M | Backups and restore drill, alerts, runbooks, security checklist, load check on quotas, soft launch | Restore drill passes; checklist signed off; quota alarms fire in a test |
+| P6 Hardening and launch | M | Backups and restore drill, daily `audit_head` external anchor in `cyberscout-data`, alerts, runbooks, security checklist, load check on quotas, soft launch | Restore drill passes; checklist signed off; quota alarms fire in a test |
 
 Build order matters: P1 before anything user-facing, and P2 before P3, so the pipeline is validated on high-signal API sources before tackling fragile HTML ones.
 

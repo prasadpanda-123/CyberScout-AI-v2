@@ -17,7 +17,7 @@ Architecture overview (ADR-009):
    - Create separate least-privilege service accounts (`cyberscout-api`, `cyberscout-worker`, and a per-project deploy service account `FIREBASE_SERVICE_ACCOUNT_DEPLOY`):
      - `cyberscout-deploy`: **Firebase Rules Admin** (`roles/firebaserules.admin`), **Cloud Datastore Index Admin** (`roles/datastore.indexAdmin`), and **Firebase Hosting Admin** (`roles/firebasehosting.admin`) on that one project only.
      - `cyberscout-api`: **Firebase Authentication Admin** (`roles/firebaseauth.admin`) + **Cloud Datastore User** (`roles/datastore.user`) on that one project only.
-     - `cyberscout-worker` (P2+): **Cloud Datastore User** (`roles/datastore.user`) on that one project only (never Owner/Editor, zero Auth or Hosting deploy access).
+     - `cyberscout-worker` (P2+): **Cloud Datastore User** (`roles/datastore.user`) on that one project only (never Owner/Editor, zero Auth or Hosting deploy access). Note: Firestore IAM is project-wide (Rules apply only to client SDKs), so `roles/datastore.user` technically permits reads/writes across `admins`, `admin_sessions`, `users`, and mail collections beyond the pipeline collections; defense relies on excluding `TOTP_ENCRYPTION_KEY`, `ADMIN_TOKEN_SIGNING_KEY`, `UNSUB_HMAC_KEY`, and `roles/firebaseauth.admin` from worker environments plus `--require-hashes` dependency locking in `requirements-worker.lock`.
 
 2. **Create Render API Service from Blueprint**
    - In Render Dashboard, select **New -> Blueprint** and connect this repository (`branch: main`, [render.yaml](../render.yaml) deploys `cyberscout-api` only).
@@ -37,7 +37,7 @@ Architecture overview (ADR-009):
    - Repository Variables for web build: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APPCHECK_SITE_KEY`.
    - Repository Secret `FIREBASE_SERVICE_ACCOUNT_DEPLOY` (`dev` project): JSON key for deploying Hosting + Firestore to `dev`.
    - Repository Secret `FIREBASE_SERVICE_ACCOUNT_WORKER` (`dev` project, P2+): JSON key for `cyberscout-worker` running scheduled/manual `.github/workflows/pipeline.yml` runs.
-   - Repository Variable `PIPELINE_ENABLED`: set to `'true'` when ready to enable the daily `18:30 UTC` `pipeline.yml` schedule and monthly heartbeat commit.
+   - Repository Variable `PIPELINE_ENABLED`: set to `'true'` when ready to enable the daily `18:30 UTC` `pipeline.yml` schedule and monthly push to the dedicated `heartbeat` branch (never `main`).
    - Optional Variables `RENDER_API_URL` and `FIREBASE_WEB_URL`: enables post-deploy smoke checks in `.github/workflows/deploy-firebase.yml`.
 
 4. **Authorize Hosting Domains in Firebase**

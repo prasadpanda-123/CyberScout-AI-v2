@@ -1,0 +1,4 @@
+# Require owner review on CI workflows, operational scripts, and pipeline workers.
+.github/workflows/** @prasadpanda-123
+/scripts/** @prasadpanda-123
+/workers/** @prasadpanda-123
