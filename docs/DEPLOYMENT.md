@@ -14,8 +14,10 @@ Architecture overview (ADR-009):
    - Create `cyberscout-dev` (already aliased as `dev` in [.firebaserc](../.firebaserc)) and `cyberscout-prod` on the **Spark (free)** plan.
    - Enable **Firestore Database**, **Firebase Hosting**, and **Firebase Auth** (Email/Password + Google).
    - Enable **App Check** (reCAPTCHA v3) and obtain the web SDK public config (`VITE_FIREBASE_*`).
-   - Create separate least-privilege service accounts (`api`, `worker`, and a per-project deploy service account `FIREBASE_SERVICE_ACCOUNT_DEPLOY`):
-     - Grant the deploy service account **Firebase Rules Admin** (`roles/firebaserules.admin`) and **Cloud Datastore Index Admin** (`roles/datastore.indexAdmin`) — plus **Firebase Hosting Admin** (`roles/firebasehosting.admin`) for Hosting deploys — **scoped to that one project only**. **Never grant Owner or Editor.**
+   - Create separate least-privilege service accounts (`cyberscout-api`, `cyberscout-worker`, and a per-project deploy service account `FIREBASE_SERVICE_ACCOUNT_DEPLOY`):
+     - `cyberscout-deploy`: **Firebase Rules Admin** (`roles/firebaserules.admin`), **Cloud Datastore Index Admin** (`roles/datastore.indexAdmin`), and **Firebase Hosting Admin** (`roles/firebasehosting.admin`) on that one project only.
+     - `cyberscout-api`: **Firebase Authentication Admin** (`roles/firebaseauth.admin`) + **Cloud Datastore User** (`roles/datastore.user`) on that one project only.
+     - `cyberscout-worker` (P2+): **Cloud Datastore User** (`roles/datastore.user`) on that one project only (never Owner/Editor, zero Auth or Hosting deploy access).
 
 2. **Create Render API Service from Blueprint**
    - In Render Dashboard, select **New -> Blueprint** and connect this repository (`branch: main`, [render.yaml](../render.yaml) deploys `cyberscout-api` only).
@@ -34,6 +36,8 @@ Architecture overview (ADR-009):
    - Repository Variable `API_ORIGIN` (defaults to `apiOrigin` in [deployment.config.json](../deployment.config.json)): set to the exact deployed `cyberscout-api` URL from step 2. Both `apps/web/vite.config.ts` (`VITE_API_BASE_URL`) and `scripts/sync_api_origin.py` (`firebase.json` CSP `connect-src`) derive from this single canonical source without hardcoding it elsewhere.
    - Repository Variables for web build: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APPCHECK_SITE_KEY`.
    - Repository Secret `FIREBASE_SERVICE_ACCOUNT_DEPLOY` (`dev` project): JSON key for deploying Hosting + Firestore to `dev`.
+   - Repository Secret `FIREBASE_SERVICE_ACCOUNT_WORKER` (`dev` project, P2+): JSON key for `cyberscout-worker` running scheduled/manual `.github/workflows/pipeline.yml` runs.
+   - Repository Variable `PIPELINE_ENABLED`: set to `'true'` when ready to enable the daily `18:30 UTC` `pipeline.yml` schedule and monthly heartbeat commit.
    - Optional Variables `RENDER_API_URL` and `FIREBASE_WEB_URL`: enables post-deploy smoke checks in `.github/workflows/deploy-firebase.yml`.
 
 4. **Authorize Hosting Domains in Firebase**

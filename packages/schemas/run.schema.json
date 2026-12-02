@@ -42,6 +42,18 @@
       "type": "string",
       "enum": ["running", "succeeded", "failed", "partial"]
     },
+    "quota": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["reads", "writes", "maxReads", "maxWrites"],
+      "properties": {
+        "reads": { "type": "integer", "minimum": 0 },
+        "writes": { "type": "integer", "minimum": 0 },
+        "batchedCommits": { "type": "integer", "minimum": 0 },
+        "maxReads": { "type": "integer", "minimum": 1 },
+        "maxWrites": { "type": "integer", "minimum": 1 }
+      }
+    },
     "schemaVersion": {
       "type": "integer",
       "minimum": 1,

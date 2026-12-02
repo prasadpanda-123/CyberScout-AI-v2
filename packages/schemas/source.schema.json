@@ -44,6 +44,24 @@
     "lastError": {
       "type": ["string", "null"]
     },
+    "feedUrl": {
+      "type": ["string", "null"],
+      "format": "uri"
+    },
+    "etag": {
+      "type": ["string", "null"]
+    },
+    "lastModified": {
+      "type": ["string", "null"]
+    },
+    "lastFetchedAt": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "robotsCheckedAt": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
     "schemaVersion": {
       "type": "integer",
       "minimum": 1,

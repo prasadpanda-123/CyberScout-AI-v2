@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AnyUrl, AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class Type(StrEnum):
@@ -39,4 +39,9 @@ class SourceConfig(BaseModel):
     successRate: Annotated[float, Field(ge=0.0, le=1.0)]
     consecutiveFailureDays: Annotated[int | None, Field(ge=0)] = 0
     lastError: str | None = None
+    feedUrl: AnyUrl | None = None
+    etag: str | None = None
+    lastModified: str | None = None
+    lastFetchedAt: AwareDatetime | None = None
+    robotsCheckedAt: AwareDatetime | None = None
     schemaVersion: Annotated[int, Field(ge=1)]

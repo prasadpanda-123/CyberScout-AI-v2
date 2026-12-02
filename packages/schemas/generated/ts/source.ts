@@ -15,5 +15,10 @@ export interface SourceConfig {
   successRate: number;
   consecutiveFailureDays?: number;
   lastError?: string | null;
+  feedUrl?: string | null;
+  etag?: string | null;
+  lastModified?: string | null;
+  lastFetchedAt?: string | null;
+  robotsCheckedAt?: string | null;
   schemaVersion: number;
 }

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SecGrants Weekly</title>
+    <link>https://feeds.example.org/</link>
+    <description>Open cybersecurity grants and internships</description>
+    <item>
+      <title>Open Cyber Fellowship 2026</title>
+      <link>https://grants.example.org/fellowship?utm_source=rss&amp;utm_medium=feed#apply</link>
+      <description>&lt;p&gt;Free &lt;b&gt;cybersecurity internship&lt;/b&gt; and open source stipend program.&lt;/p&gt;</description>
+      <category>internship</category>
+    </item>
+    <item>
+      <title>Global Cyber Cup 2026</title>
+      <author>CyberCup Team</author>
+      <link>https://mirror.example.org/global-cyber-cup-mirror</link>
+      <description>Mirrored CTF event listing by CyberCup Team for fuzzy dedupe test.</description>
+      <category>ctf</category>
+    </item>
+    <item>
+      <title>Commercial Cloud Lab Trial</title>
+      <link>https://cloudlab.example.org/trial</link>
+      <description>Start a 7-day free trial then paid monthly subscription.</description>
+      <category>training</category>
+    </item>
+    <item>
+      <title>LinkedIn Security Intern</title>
+      <link>https://www.linkedin.com/jobs/view/123456</link>
+      <description>Must be excluded by domain policy.</description>
+      <category>internship</category>
+    </item>
+  </channel>
+</rss>

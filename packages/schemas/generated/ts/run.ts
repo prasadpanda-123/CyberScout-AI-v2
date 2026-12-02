@@ -22,5 +22,12 @@ export interface PipelineRun {
     };
   };
   status: 'running' | 'succeeded' | 'failed' | 'partial';
+  quota?: {
+    reads: number;
+    writes: number;
+    batchedCommits?: number;
+    maxReads: number;
+    maxWrites: number;
+  } | null;
   schemaVersion: number;
 }

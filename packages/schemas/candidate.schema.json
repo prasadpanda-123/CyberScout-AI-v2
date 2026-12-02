@@ -81,6 +81,15 @@
     "lastError": {
       "type": ["string", "null"]
     },
+    "promotedOppId": {
+      "type": ["string", "null"],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sourceScoreHint": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1
+    },
     "lease": {
       "type": ["object", "null"],
       "additionalProperties": false,

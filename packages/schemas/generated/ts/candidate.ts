@@ -32,6 +32,8 @@ export interface Candidate {
   } | null;
   retries: number;
   lastError?: string | null;
+  promotedOppId?: string | null;
+  sourceScoreHint?: number | null;
   lease?: {
     holder: string;
     expiresAt: string;

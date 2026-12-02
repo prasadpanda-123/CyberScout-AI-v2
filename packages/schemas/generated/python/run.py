@@ -36,6 +36,17 @@ class Status(StrEnum):
     partial = 'partial'
 
 
+class Quota(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reads: Annotated[int, Field(ge=0)]
+    writes: Annotated[int, Field(ge=0)]
+    batchedCommits: Annotated[int | None, Field(ge=0)] = None
+    maxReads: Annotated[int, Field(ge=1)]
+    maxWrites: Annotated[int, Field(ge=1)]
+
+
 class PipelineRun(BaseModel):
     """
     Pipeline execution telemetry document stored at runs/{id}.
@@ -50,4 +61,5 @@ class PipelineRun(BaseModel):
     finishedAt: AwareDatetime | None = None
     stages: dict[str, Stages]
     status: Status
+    quota: Quota | None = None
     schemaVersion: Annotated[int, Field(ge=1)]

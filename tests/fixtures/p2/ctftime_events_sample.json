@@ -1,0 +1,39 @@
+[
+  {
+    "id": 25001,
+    "title": "Global Cyber Cup 2026",
+    "ctftime_url": "https://ctftime.org/event/25001/",
+    "url": "https://cybercup.example.org/",
+    "format": "Jeopardy",
+    "restrictions": "Open",
+    "organizers": [{"name": "CyberCup Team"}],
+    "description": "Open jeopardy CTF with crypto, pwn and web challenges.",
+    "start": "2099-05-01T12:00:00Z",
+    "finish": "2099-05-03T12:00:00Z",
+    "weight": 42.5
+  },
+  {
+    "id": 25002,
+    "title": "Expired Old CTF 2020",
+    "ctftime_url": "https://ctftime.org/event/25002/",
+    "format": "Jeopardy",
+    "restrictions": "Open",
+    "organizers": [{"name": "PastOrg"}],
+    "description": "Historical CTF event already expired.",
+    "start": "2020-01-01T00:00:00Z",
+    "finish": "2020-01-02T00:00:00Z",
+    "weight": 10.0
+  },
+  {
+    "id": 25003,
+    "title": "Paid Corporate CTF",
+    "ctftime_url": "https://ctftime.org/event/25003/",
+    "format": "Onsite",
+    "restrictions": "Paid ticket required",
+    "organizers": [{"name": "CorpSec"}],
+    "description": "Paid registration conference tournament.",
+    "start": "2099-06-01T00:00:00Z",
+    "finish": "2099-06-02T00:00:00Z",
+    "weight": 20.0
+  }
+]

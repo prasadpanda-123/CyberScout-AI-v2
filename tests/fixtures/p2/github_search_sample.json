@@ -1,0 +1,35 @@
+{
+  "total_count": 3,
+  "items": [
+    {
+      "full_name": "CyberSecOrg/awesome-ctf-challenges",
+      "html_url": "https://github.com/CyberSecOrg/awesome-ctf-challenges",
+      "owner": {"login": "CyberSecOrg"},
+      "description": "Curated free Capture The Flag security practice labs and writeups",
+      "topics": ["ctf", "security", "cybersecurity"],
+      "stargazers_count": 450,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "SecLab/open-bounty-bootcamp",
+      "html_url": "https://github.com/SecLab/open-bounty-bootcamp",
+      "owner": {"login": "SecLab"},
+      "description": "Free open-source web bug bounty training syllabus",
+      "topics": ["bug-bounty", "infosec"],
+      "stargazers_count": 210,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "OldOrg/archived-repo",
+      "html_url": "https://github.com/OldOrg/archived-repo",
+      "owner": {"login": "OldOrg"},
+      "description": "Archived security repo should be skipped",
+      "topics": ["ctf"],
+      "stargazers_count": 900,
+      "archived": true,
+      "disabled": false
+    }
+  ]
+}
