@@ -7,9 +7,7 @@ import contextlib
 import functools
 import json
 import os
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -23,12 +21,11 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.check_static_csp import (  # noqa: E402
     DIST_DIR,
     FIREBASE_JSON,
-    _find_browser_binary,
-    _free_port,
     _HostingStaticHandler,
     _ReusableThreadingHTTPServer,
     _SimpleCdpClient,
     load_hosting_rules,
+    open_headless_cdp_browser,
 )
 
 DEFAULT_LIVE_URL = "https://cyberscout-dev.web.app"
@@ -148,211 +145,153 @@ def run_live_csp_check(
     timeout_s: float = 30.0,
 ) -> dict[str, Any]:
     """Run headless Chromium against a live URL and verify Auth flows trigger zero CSP errors."""
-    browser_bin = _find_browser_binary()
-    if not browser_bin:
-        raise RuntimeError("No Chrome/Chromium/Edge binary found for live CSP check.")
-
-    debug_port = _free_port()
-    with tempfile.TemporaryDirectory(
-        prefix="cyberscout-live-csp-", ignore_cleanup_errors=True
-    ) as prof:
-        proc = subprocess.Popen(  # noqa: S603
-            [
-                browser_bin,
-                "--headless=new",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-popup-blocking",
-                f"--remote-debugging-port={debug_port}",
-                f"--user-data-dir={prof}",
-                "about:blank",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+    with open_headless_cdp_browser(
+        extra_flags=("--disable-popup-blocking",), timeout_s=timeout_s
+    ) as (debug_port, initial_id, cdp):
+        events: list[dict[str, Any]] = []
+        cdp.call("Page.enable", events=events)
+        cdp.call("Runtime.enable", events=events)
+        cdp.call("Log.enable", events=events)
+        cdp.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {
+                "source": (
+                    "window.__cspViolations = [];"
+                    "window.addEventListener('securitypolicyviolation', (e) => {"
+                    "  window.__cspViolations.push({"
+                    "    directive: e.violatedDirective,"
+                    "    effectiveDirective: e.effectiveDirective,"
+                    "    blockedURI: e.blockedURI,"
+                    "    sourceFile: e.sourceFile"
+                    "  });"
+                    "});"
+                )
+            },
+            events=events,
         )
-        try:
-            ws_url = ""
-            initial_id = ""
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                with contextlib.suppress(Exception):
-                    pages = _list_page_targets(debug_port)
-                    if pages:
-                        ws_url = str(pages[0]["webSocketDebuggerUrl"])
-                        initial_id = str(pages[0]["id"])
-                        break
-                time.sleep(0.2)
-            if not ws_url:
-                raise RuntimeError("Headless browser failed to expose CDP page target.")
 
-            cdp = _SimpleCdpClient(ws_url)
-            events: list[dict[str, Any]] = []
-            try:
-                cdp.call("Page.enable", events=events)
-                cdp.call("Runtime.enable", events=events)
-                cdp.call("Log.enable", events=events)
-                cdp.call(
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    {
-                        "source": (
-                            "window.__cspViolations = [];"
-                            "window.addEventListener('securitypolicyviolation', (e) => {"
-                            "  window.__cspViolations.push({"
-                            "    directive: e.violatedDirective,"
-                            "    effectiveDirective: e.effectiveDirective,"
-                            "    blockedURI: e.blockedURI,"
-                            "    sourceFile: e.sourceFile"
-                            "  });"
-                            "});"
+        cdp.call("Page.navigate", {"url": target_url}, events=events)
+        if not _wait_for_condition(
+            cdp, "Boolean(document.querySelector('h1'))", events, timeout_s
+        ):
+            raise RuntimeError(f"Page heading did not render at {target_url}")
+
+        _click_element(
+            cdp,
+            "nav button",
+            events,
+            text_match="Account & Preferences",
+            timeout_s=timeout_s,
+        )
+        if not _wait_for_condition(
+            cdp,
+            "Boolean(document.querySelector('input[type=\"email\"]'))",
+            events,
+            timeout_s,
+        ):
+            raise RuntimeError("Account & Preferences sign-in form did not render")
+
+        # 1. Exercise fake email sign-in
+        _eval_json(
+            cdp,
+            (
+                "(() => {"
+                "  const setter = Object.getOwnPropertyDescriptor("
+                "    window.HTMLInputElement.prototype, 'value').set;"
+                "  const emailEl = document.querySelector('input[type=\"email\"]');"
+                "  const passEl = document.querySelector('input[type=\"password\"]');"
+                "  setter.call(emailEl, 'csp-probe@example.invalid');"
+                "  emailEl.dispatchEvent(new Event('input', {bubbles: true}));"
+                "  setter.call(passEl, 'InvalidProbePass999');"
+                "  passEl.dispatchEvent(new Event('input', {bubbles: true}));"
+                "  return true;"
+                "})()"
+            ),
+            events,
+        )
+        _click_element(cdp, 'form button[type="submit"]', events, timeout_s=timeout_s)
+        email_alert = _wait_for_condition(
+            cdp,
+            "document.querySelector('[role=\"alert\"]')?.textContent || null",
+            events,
+            timeout_s,
+        )
+        if not email_alert:
+            raise RuntimeError("Fake email sign-in produced no alert message")
+        if "Firebase:" in str(email_alert) or "auth/" in str(email_alert):
+            raise AssertionError(f"Raw Firebase SDK error shown in UI: {email_alert!r}")
+
+        # Clear alert before triggering Google popup
+        _click_element(cdp, "button", events, text_match="Reset Password", timeout_s=timeout_s)
+        _click_element(cdp, "button", events, text_match="Sign In", timeout_s=timeout_s)
+
+        # 2. Exercise Google sign-in popup and stop at Google account chooser
+        cdp.call("Page.bringToFront", events=events)
+        _click_element(
+            cdp, "button", events, text_match="Continue with Google", timeout_s=timeout_s
+        )
+
+        popup_url = ""
+        popup_alert = ""
+        popup_deadline = time.monotonic() + timeout_s
+        while time.monotonic() < popup_deadline:
+            cdp.drain_events(events, duration_s=0.3)
+            pages = _list_page_targets(debug_port)
+            popups = [
+                p
+                for p in pages
+                if str(p.get("id")) != initial_id
+                and not str(p.get("url", "")).startswith(("edge://", "chrome://"))
+            ]
+            for popup in popups:
+                candidate_url = str(popup.get("url", ""))
+                if candidate_url:
+                    popup_url = candidate_url
+                if "accounts.google.com" in candidate_url:
+                    with contextlib.suppress(Exception):
+                        urllib.request.urlopen(  # noqa: S310
+                            f"http://127.0.0.1:{debug_port}/json/close/{popup['id']}",
+                            timeout=2,
                         )
-                    },
-                    events=events,
-                )
-
-                cdp.call("Page.navigate", {"url": target_url}, events=events)
-                if not _wait_for_condition(
-                    cdp, "Boolean(document.querySelector('h1'))", events, timeout_s
-                ):
-                    raise RuntimeError(f"Page heading did not render at {target_url}")
-
-                _click_element(
-                    cdp,
-                    "nav button",
-                    events,
-                    text_match="Account & Preferences",
-                    timeout_s=timeout_s,
-                )
-                if not _wait_for_condition(
-                    cdp,
-                    "Boolean(document.querySelector('input[type=\"email\"]'))",
-                    events,
-                    timeout_s,
-                ):
-                    raise RuntimeError("Account & Preferences sign-in form did not render")
-
-                # 1. Exercise fake email sign-in
+                    break
+            if "accounts.google.com" in popup_url:
+                break
+            popup_alert = str(
                 _eval_json(
                     cdp,
-                    (
-                        "(() => {"
-                        "  const setter = Object.getOwnPropertyDescriptor("
-                        "    window.HTMLInputElement.prototype, 'value').set;"
-                        "  const emailEl = document.querySelector('input[type=\"email\"]');"
-                        "  const passEl = document.querySelector('input[type=\"password\"]');"
-                        "  setter.call(emailEl, 'csp-probe@example.invalid');"
-                        "  emailEl.dispatchEvent(new Event('input', {bubbles: true}));"
-                        "  setter.call(passEl, 'InvalidProbePass999');"
-                        "  passEl.dispatchEvent(new Event('input', {bubbles: true}));"
-                        "  return true;"
-                        "})()"
-                    ),
+                    "document.querySelector('[role=\"alert\"]')?.textContent || ''",
                     events,
                 )
-                _click_element(cdp, 'form button[type="submit"]', events, timeout_s=timeout_s)
-                email_alert = _wait_for_condition(
-                    cdp,
-                    "document.querySelector('[role=\"alert\"]')?.textContent || null",
-                    events,
-                    timeout_s,
-                )
-                if not email_alert:
-                    raise RuntimeError("Fake email sign-in produced no alert message")
-                if "Firebase:" in str(email_alert) or "auth/" in str(email_alert):
-                    raise AssertionError(f"Raw Firebase SDK error shown in UI: {email_alert!r}")
+                or ""
+            )
+            if popup_alert:
+                break
 
-                # Clear alert before triggering Google popup
-                _click_element(
-                    cdp, "button", events, text_match="Reset Password", timeout_s=timeout_s
-                )
-                _click_element(cdp, "button", events, text_match="Sign In", timeout_s=timeout_s)
+        cdp.drain_events(events, duration_s=0.8)
+        violations = _eval_json(cdp, "window.__cspViolations || []", events) or []
+        console_errors, notes = _filter_console_errors(events)
 
-                # 2. Exercise Google sign-in popup and stop at Google account chooser
-                cdp.call("Page.bringToFront", events=events)
-                _click_element(
-                    cdp, "button", events, text_match="Continue with Google", timeout_s=timeout_s
-                )
+        if violations:
+            raise AssertionError(f"CSP violations detected: {violations}")
+        if console_errors:
+            raise AssertionError(f"Browser console/runtime errors detected: {console_errors}")
+        if popup_alert:
+            raise AssertionError(
+                f"Google sign-in triggered alert before account chooser: {popup_alert!r}"
+            )
+        if "accounts.google.com" not in popup_url:
+            raise AssertionError(
+                f"Google sign-in popup did not reach accounts.google.com (last URL: {popup_url!r})"
+            )
 
-                popup_url = ""
-                popup_alert = ""
-                popup_deadline = time.monotonic() + timeout_s
-                while time.monotonic() < popup_deadline:
-                    cdp.drain_events(events, duration_s=0.3)
-                    pages = _list_page_targets(debug_port)
-                    popups = [
-                        p
-                        for p in pages
-                        if str(p.get("id")) != initial_id
-                        and not str(p.get("url", "")).startswith(("edge://", "chrome://"))
-                    ]
-                    for popup in popups:
-                        candidate_url = str(popup.get("url", ""))
-                        if candidate_url:
-                            popup_url = candidate_url
-                        if "accounts.google.com" in candidate_url:
-                            with contextlib.suppress(Exception):
-                                urllib.request.urlopen(  # noqa: S310
-                                    f"http://127.0.0.1:{debug_port}/json/close/{popup['id']}",
-                                    timeout=2,
-                                )
-                            break
-                    if "accounts.google.com" in popup_url:
-                        break
-                    popup_alert = str(
-                        _eval_json(
-                            cdp,
-                            "document.querySelector('[role=\"alert\"]')?.textContent || ''",
-                            events,
-                        )
-                        or ""
-                    )
-                    if popup_alert:
-                        break
-
-                cdp.drain_events(events, duration_s=0.8)
-                violations = _eval_json(cdp, "window.__cspViolations || []", events) or []
-                console_errors, notes = _filter_console_errors(events)
-
-                if violations:
-                    raise AssertionError(f"CSP violations detected: {violations}")
-                if console_errors:
-                    raise AssertionError(
-                        f"Browser console/runtime errors detected: {console_errors}"
-                    )
-                if popup_alert:
-                    raise AssertionError(
-                        "Google sign-in triggered alert before account chooser: "
-                        f"{popup_alert!r}"
-                    )
-                if "accounts.google.com" not in popup_url:
-                    raise AssertionError(
-                        "Google sign-in popup did not reach accounts.google.com "
-                        f"(last URL: {popup_url!r})"
-                    )
-
-                return {
-                    "url": target_url,
-                    "emailAlert": str(email_alert),
-                    "googlePopupReached": popup_url.split("?", 1)[0],
-                    "cspViolations": 0,
-                    "unexpectedConsoleErrors": 0,
-                    "notes": notes,
-                }
-            finally:
-                with contextlib.suppress(Exception):
-                    cdp.call("Browser.close")
-                cdp.close()
-        finally:
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
+        return {
+            "url": target_url,
+            "emailAlert": str(email_alert),
+            "googlePopupReached": popup_url.split("?", 1)[0],
+            "cspViolations": 0,
+            "unexpectedConsoleErrors": 0,
+            "notes": notes,
+        }
 
 
 @contextlib.contextmanager

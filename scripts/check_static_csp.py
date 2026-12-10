@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -119,27 +120,187 @@ class _ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTP
     daemon_threads = True
 
 
-def _find_browser_binary() -> str | None:
+def _find_browser_candidates() -> list[str]:
+    candidates: list[str] = []
     env_bin = os.environ.get("CHROME_BIN", "").strip()
     if env_bin and Path(env_bin).is_file():
-        return env_bin
-    for name in ("google-chrome", "chromium", "chromium-browser", "chrome", "msedge"):
+        candidates.append(env_bin)
+    # Prefer native Chrome/Edge .deb installs before generic names or snap wrappers on Linux CI.
+    for linux_path in (
+        "/opt/google/chrome/chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/microsoft-edge",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+    ):
+        if Path(linux_path).is_file() and linux_path not in candidates:
+            candidates.append(linux_path)
+    for name in (
+        "google-chrome",
+        "google-chrome-stable",
+        "microsoft-edge",
+        "chromium",
+        "chromium-browser",
+        "chrome",
+        "msedge",
+    ):
         found = shutil.which(name)
-        if found:
-            return found
+        if found and found not in candidates:
+            candidates.append(found)
+    pw_cache = Path.home() / ".cache" / "ms-playwright"
+    if pw_cache.is_dir():
+        for candidate in sorted(pw_cache.glob("chromium-*/chrome-linux*/chrome"), reverse=True):
+            c_str = str(candidate)
+            if candidate.is_file() and c_str not in candidates:
+                candidates.append(c_str)
     for win_path in (
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     ):
-        if Path(win_path).is_file():
-            return win_path
-    return None
+        if Path(win_path).is_file() and win_path not in candidates:
+            candidates.append(win_path)
+    return candidates
+
+
+def _find_browser_binary() -> str | None:
+    candidates = _find_browser_candidates()
+    return candidates[0] if candidates else None
 
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _read_devtools_port(profile_dir: Path, default_port: int) -> int:
+    active_file = profile_dir / "DevToolsActivePort"
+    if active_file.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            first_line = active_file.read_text(encoding="utf-8").splitlines()[0].strip()
+            if first_line.isdigit():
+                return int(first_line)
+    return default_port
+
+
+def _open_or_find_page_target(port: int) -> tuple[str, str]:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as resp:  # noqa: S310
+        targets: list[dict[str, Any]] = json.loads(resp.read().decode("utf-8"))
+    pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    if pages:
+        return str(pages[0]["id"]), str(pages[0]["webSocketDebuggerUrl"])
+
+    req = urllib.request.Request(  # noqa: S310
+        f"http://127.0.0.1:{port}/json/new?about:blank",
+        method="PUT",
+    )
+    with urllib.request.urlopen(req, timeout=2) as resp:  # noqa: S310
+        created: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+    ws = str(created.get("webSocketDebuggerUrl") or "")
+    target_id = str(created.get("id") or "")
+    if ws:
+        return target_id, ws
+    raise RuntimeError("No page target available in /json/list or /json/new")
+
+
+@contextlib.contextmanager
+def open_headless_cdp_browser(
+    *,
+    extra_flags: tuple[str, ...] = (),
+    timeout_s: float = 30.0,
+) -> Iterator[tuple[int, str, _SimpleCdpClient]]:
+    """Launch headless Chromium/Edge with CI-safe flags and yield (debug_port, target_id, cdp)."""
+    candidates = _find_browser_candidates()
+    if not candidates:
+        raise RuntimeError("No Chrome/Chromium/Edge binary found for headless CSP check.")
+
+    diagnostics: list[str] = []
+    for browser_bin in candidates:
+        for headless_flag in ("--headless=new", "--headless"):
+            debug_port = _free_port()
+            with tempfile.TemporaryDirectory(
+                prefix="cyberscout-cdp-", ignore_cleanup_errors=True
+            ) as prof_str:
+                prof_dir = Path(prof_str)
+                stderr_path = prof_dir / "browser-stderr.log"
+                cmd = [
+                    browser_bin,
+                    headless_flag,
+                    "--disable-gpu",
+                    "--disable-gpu-sandbox",
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-background-networking",
+                    "--disable-extensions",
+                    "--disable-sync",
+                    "--mute-audio",
+                    "--remote-debugging-address=127.0.0.1",
+                    f"--remote-debugging-port={debug_port}",
+                    "--remote-allow-origins=*",
+                    f"--user-data-dir={prof_dir}",
+                    *extra_flags,
+                    "about:blank",
+                ]
+                stderr_fh = stderr_path.open("w+", encoding="utf-8", errors="replace")
+                proc = subprocess.Popen(  # noqa: S603
+                    cmd, stdout=stderr_fh, stderr=subprocess.STDOUT
+                )
+                ws_url = ""
+                target_id = ""
+                active_port = debug_port
+                poll_err = ""
+                try:
+                    deadline = time.monotonic() + timeout_s
+                    while time.monotonic() < deadline:
+                        if proc.poll() is not None:
+                            poll_err = f"exited immediately with code {proc.returncode}"
+                            break
+                        active_port = _read_devtools_port(prof_dir, debug_port)
+                        try:
+                            target_id, ws_url = _open_or_find_page_target(active_port)
+                            break
+                        except Exception as exc:
+                            poll_err = f"{type(exc).__name__}: {exc}"
+                            time.sleep(0.25)
+
+                    if not ws_url:
+                        stderr_fh.flush()
+                        tail = ""
+                        with contextlib.suppress(OSError):
+                            log_text = stderr_path.read_text(encoding="utf-8", errors="replace")
+                            tail = " | ".join(log_text.splitlines()[-15:])
+                        diagnostics.append(
+                            f"bin={browser_bin} flag={headless_flag} port={active_port} "
+                            f"rc={proc.poll()} err={poll_err} stderr={tail}"
+                        )
+                        continue
+
+                    cdp = _SimpleCdpClient(ws_url)
+                    try:
+                        yield active_port, target_id, cdp
+                        return
+                    finally:
+                        with contextlib.suppress(Exception):
+                            cdp.call("Browser.close")
+                        cdp.close()
+                finally:
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                    stderr_fh.close()
+
+    detail = " ;; ".join(diagnostics)
+    raise RuntimeError(f"Headless browser failed to expose CDP target ({detail}).")
 
 
 class _SimpleCdpClient:
@@ -303,119 +464,64 @@ def run_check(dist_dir: Path = DIST_DIR, firebase_json_path: Path = FIREBASE_JSO
 
     try:
         _verify_http_headers(base_url, dist_dir)
-        browser_bin = _find_browser_binary()
-        if not browser_bin:
-            raise RuntimeError("No Chrome/Chromium/Edge binary found for headless CSP check.")
-
-        debug_port = _free_port()
-        with tempfile.TemporaryDirectory(
-            prefix="cyberscout-cdp-", ignore_cleanup_errors=True
-        ) as profile_dir:
-            proc = subprocess.Popen(  # noqa: S603
-                [
-                    browser_bin,
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-sandbox",
-                    f"--remote-debugging-port={debug_port}",
-                    f"--user-data-dir={profile_dir}",
-                    "about:blank",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            try:
-                ws_url = ""
-                deadline = time.monotonic() + 15
-                while time.monotonic() < deadline:
-                    try:
-                        with urllib.request.urlopen(  # noqa: S310
-                            f"http://127.0.0.1:{debug_port}/json/list", timeout=2
-                        ) as resp:
-                            targets = json.loads(resp.read().decode("utf-8"))
-                        pages = [t for t in targets if t.get("type") == "page"]
-                        if pages:
-                            ws_url = str(pages[0]["webSocketDebuggerUrl"])
-                            break
-                    except Exception:
-                        time.sleep(0.2)
-                if not ws_url:
-                    raise RuntimeError("Headless browser failed to expose CDP target.")
-
-                cdp = _SimpleCdpClient(ws_url)
-                try:
-                    events: list[dict[str, Any]] = []
-                    cdp.call("Page.enable", events=events)
-                    cdp.call("Runtime.enable", events=events)
-                    cdp.call("Log.enable", events=events)
-                    cdp.call(
-                        "Page.addScriptToEvaluateOnNewDocument",
-                        {
-                            "source": (
-                                "window.__cspViolations = [];"
-                                "window.addEventListener('securitypolicyviolation', (e) => {"
-                                "  window.__cspViolations.push({"
-                                "    directive: e.violatedDirective,"
-                                "    blockedURI: e.blockedURI,"
-                                "    sourceFile: e.sourceFile"
-                                "  });"
-                                "});"
-                            )
-                        },
-                        events=events,
+        with open_headless_cdp_browser() as (_port, _target_id, cdp):
+            events: list[dict[str, Any]] = []
+            cdp.call("Page.enable", events=events)
+            cdp.call("Runtime.enable", events=events)
+            cdp.call("Log.enable", events=events)
+            cdp.call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": (
+                        "window.__cspViolations = [];"
+                        "window.addEventListener('securitypolicyviolation', (e) => {"
+                        "  window.__cspViolations.push({"
+                        "    directive: e.violatedDirective,"
+                        "    blockedURI: e.blockedURI,"
+                        "    sourceFile: e.sourceFile"
+                        "  });"
+                        "});"
                     )
+                },
+                events=events,
+            )
 
-                    for route in ("/", "/opportunities/test-spa-route"):
-                        cdp.call("Page.navigate", {"url": f"{base_url}{route}"}, events=events)
-                        cdp.drain_events(events, duration_s=1.0)
-                        eval_res = cdp.call(
-                            "Runtime.evaluate",
-                            {
-                                "expression": (
-                                    "JSON.stringify({"
-                                    "  heading: document.querySelector('h1')?.textContent || '',"
-                                    "  violations: window.__cspViolations || []"
-                                    "})"
-                                ),
-                                "returnByValue": True,
-                            },
-                            events=events,
-                        )
-                        payload = json.loads(eval_res["result"]["value"])
-                        assert payload["heading"] == "CyberScout AI v2", (
-                            f"App failed to render on {route}: {payload}"
-                        )
-                        assert payload["violations"] == [], (
-                            f"CSP violations detected on {route}: {payload['violations']}"
-                        )
+            for route in ("/", "/opportunities/test-spa-route"):
+                cdp.call("Page.navigate", {"url": f"{base_url}{route}"}, events=events)
+                cdp.drain_events(events, duration_s=1.0)
+                eval_res = cdp.call(
+                    "Runtime.evaluate",
+                    {
+                        "expression": (
+                            "JSON.stringify({"
+                            "  heading: document.querySelector('h1')?.textContent || '',"
+                            "  violations: window.__cspViolations || []"
+                            "})"
+                        ),
+                        "returnByValue": True,
+                    },
+                    events=events,
+                )
+                payload = json.loads(eval_res["result"]["value"])
+                assert payload["heading"] == "CyberScout AI v2", (
+                    f"App failed to render on {route}: {payload}"
+                )
+                assert payload["violations"] == [], (
+                    f"CSP violations detected on {route}: {payload['violations']}"
+                )
 
-                    for evt in events:
-                        method = evt.get("method")
-                        params = evt.get("params", {})
-                        if method == "Runtime.exceptionThrown":
-                            raise AssertionError(f"Runtime exception in browser: {params}")
-                        if method == "Runtime.consoleAPICalled" and params.get("type") == "error":
-                            raise AssertionError(f"Console error in browser: {params}")
-                        if (
-                            method == "Log.entryAdded"
-                            and params.get("entry", {}).get("level") == "error"
-                        ):
-                            raise AssertionError(f"Browser log error: {params}")
-
-                    with contextlib.suppress(Exception):
-                        cdp.call("Browser.close")
-                finally:
-                    cdp.close()
-            finally:
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=5)
+            for evt in events:
+                method = evt.get("method")
+                params = evt.get("params", {})
+                if method == "Runtime.exceptionThrown":
+                    raise AssertionError(f"Runtime exception in browser: {params}")
+                if method == "Runtime.consoleAPICalled" and params.get("type") == "error":
+                    raise AssertionError(f"Console error in browser: {params}")
+                if (
+                    method == "Log.entryAdded"
+                    and params.get("entry", {}).get("level") == "error"
+                ):
+                    raise AssertionError(f"Browser log error: {params}")
     finally:
         server.shutdown()
         server.server_close()
