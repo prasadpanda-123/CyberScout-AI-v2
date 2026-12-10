@@ -10,6 +10,7 @@ export * from './audit_head';
 export * from './audit_log';
 export * from './campaign';
 export * from './candidate';
+export * from './feed_seed';
 export * from './login_attempt';
 export * from './opportunity';
 export * from './run';

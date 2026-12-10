@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Annotated
 
 from pydantic import AnyUrl, AwareDatetime, BaseModel, ConfigDict, Field
@@ -31,6 +31,14 @@ class Category(StrEnum):
     training = 'training'
     grant = 'grant'
     conference = 'conference'
+    resource = 'resource'
+
+
+class OpportunityKind(Enum):
+    event = 'event'
+    opportunity = 'opportunity'
+    resource = 'resource'
+    NoneType_None = None
 
 
 class Classification(BaseModel):
@@ -39,6 +47,7 @@ class Classification(BaseModel):
     )
     title: Annotated[str, Field(min_length=1)]
     category: Category
+    opportunityKind: OpportunityKind | None = None
     provider: Annotated[str, Field(min_length=1)]
     deadline: AwareDatetime | None = None
     summary: str | None = None

@@ -27,9 +27,11 @@ from workers.pipeline.normalize import (
     deterministic_id,
     is_fuzzy_duplicate,
     map_category,
+    map_github_category_and_kind,
     parse_iso_datetime,
     to_snapshot_summary,
 )
+from workers.shared.honesty import can_claim_verified_free
 from workers.shared.http_client import HttpTransport, check_link_health
 from workers.shared.quota import QuotaSession
 
@@ -253,6 +255,7 @@ class DirectCollectStage(Stage):
                         "classification": {
                             "title": item.title,
                             "category": item.category,
+                            "opportunityKind": item.opportunity_kind,
                             "provider": item.provider,
                             "deadline": item.deadline,
                             "summary": item.summary,
@@ -305,6 +308,7 @@ class NormalizeDedupeStage(Stage):
 
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         ordered_items = _order_by_source_priority(ctx, items)
+        sources_map = ctx.load_sources()
         existing_opps = ctx.load_opportunities()
         # Keep in-batch dedupe index so mirrored URLs inside the same run also collapse.
         known_pairs: list[tuple[str, str, str]] = [
@@ -323,7 +327,21 @@ class NormalizeDedupeStage(Stage):
                 provider = str(cls.get("provider") or "").strip()
                 summary = str(cls.get("summary") or title).strip()
                 tags = [str(t) for t in cls.get("tags") or []]
-                category = map_category(f"{title} {summary}", tags)
+                source_type = str(
+                    (sources_map.get(str(cand.get("sourceId"))) or {}).get("type") or "rss"
+                )
+                if source_type == "github":
+                    category, opp_kind = map_github_category_and_kind(title, summary, tags)
+                elif source_type == "ctftime":
+                    category = "ctf"
+                    opp_kind = "event"
+                else:
+                    category = map_category(f"{title} {summary}", tags)
+                    opp_kind = (
+                        "event"
+                        if category in {"ctf", "conference"}
+                        else ("resource" if category == "resource" else "opportunity")
+                    )
 
                 for existing_id, ex_title, ex_provider in known_pairs:
                     if existing_id == target_opp_id or is_fuzzy_duplicate(
@@ -339,17 +357,22 @@ class NormalizeDedupeStage(Stage):
                     cand.get("markdownHash")
                     or hashlib.sha256(summary.encode("utf-8")).hexdigest()
                 )
-                quote = summary[:240] if summary else title[:240]
-                verification = {
-                    "rule": "direct_structured_source",
-                    "reason": fee_reason,
-                    "evidence": [
+                # Direct collectors have no fee-verification evidence yet (unverified until P3).
+                evidence = (
+                    [
                         {
-                            "quote": quote,
+                            "quote": (summary[:240] if summary else title[:240]),
                             "offset": 0,
                             "pageHash": page_hash,
                         }
-                    ],
+                    ]
+                    if fee_reason is not None and verdict != "APPROVED"
+                    else []
+                )
+                verification = {
+                    "rule": "direct_structured_source",
+                    "reason": fee_reason or "direct_collector_unverified",
+                    "evidence": evidence,
                 }
                 updated = Candidate.model_validate(
                     {
@@ -359,6 +382,7 @@ class NormalizeDedupeStage(Stage):
                         "classification": {
                             "title": title,
                             "category": category,
+                            "opportunityKind": opp_kind,
                             "provider": provider,
                             "deadline": cls.get("deadline"),
                             "summary": summary,
@@ -494,13 +518,29 @@ class EnrichPromoteStage(Stage):
                     (existing_opp or {}).get("linkHealth"),
                     ctx,
                 )
+                is_direct = ver.get("rule") == "direct_structured_source"
+                raw_evidence = [] if is_direct else list(ver.get("evidence") or [])
+                candidate_vf = {
+                    "state": "verified" if (not is_direct and raw_evidence) else "unverified",
+                    "evidence": raw_evidence,
+                    "checkedAt": now_iso,
+                    "reason": ver.get("reason") or "direct_collector_unverified",
+                }
+                if not can_claim_verified_free(candidate_vf):
+                    candidate_vf = {
+                        "state": "unverified",
+                        "evidence": [],
+                        "checkedAt": now_iso,
+                        "reason": str(ver.get("reason") or "direct_collector_unverified"),
+                    }
+                opp_kind = str(cls.get("opportunityKind") or "opportunity")
                 score, breakdown, priority = compute_score(
                     category=cls["category"],
                     provider=cls["provider"],
                     deadline_iso=deadline,
                     summary=str(cls.get("summary") or cls["title"]),
                     tags=list(cls.get("tags") or []),
-                    evidence_count=len(ver.get("evidence") or []),
+                    evidence_count=len(candidate_vf["evidence"]),
                     source_type=source_type,
                     source_score_hint=cand.get("sourceScoreHint"),
                     now=ctx.now,
@@ -514,18 +554,14 @@ class EnrichPromoteStage(Stage):
                         "title": cls["title"],
                         "summary": str(cls.get("summary") or cls["title"])[:2000],
                         "category": cls["category"],
+                        "opportunityKind": opp_kind,
                         "provider": cls["provider"],
                         "url": canonical_url,
                         "tags": list(cls.get("tags") or []),
                         "deadline": deadline,
                         "lifecycle": lifecycle,
                         "published": prior_published,
-                        "verifiedFree": {
-                            "state": "verified_free",
-                            "evidence": ver["evidence"],
-                            "checkedAt": now_iso,
-                            "reason": ver.get("reason") or "direct_source",
-                        },
+                        "verifiedFree": candidate_vf,
                         "score": score,
                         "scoreBreakdown": breakdown,
                         "priorityLabel": priority,
@@ -613,16 +649,25 @@ class EnrichPromoteStage(Stage):
 
 
 class PublishStage(Stage):
-    """Stage 4 (P2): Set published=True/False, rebuild feed_snapshots, bump meta/feed_version."""
+    """Stage 4 (P2): Set published flag, shard default vs resource feeds, bump feed_version."""
 
     name = "publish"
 
     def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
         return list(ctx.load_opportunities().values())
 
+    @staticmethod
+    def _shard_list(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        shards = [
+            items[i : i + SNAPSHOT_SHARD_SIZE]
+            for i in range(0, len(items), SNAPSHOT_SHARD_SIZE)
+        ]
+        return shards or [[]]
+
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         visibility_updates: list[dict[str, Any]] = []
-        published_summaries: list[dict[str, Any]] = []
+        default_summaries: list[dict[str, Any]] = []
+        resource_summaries: list[dict[str, Any]] = []
 
         for raw in items:
             opp = dict(raw)
@@ -636,24 +681,28 @@ class PublishStage(Stage):
                 opp["published"] = desired_published
                 visibility_updates.append(opp)
             if desired_published:
-                published_summaries.append(to_snapshot_summary(opp))
+                summary = to_snapshot_summary(opp)
+                if summary["category"] == "resource" or summary["opportunityKind"] == "resource":
+                    resource_summaries.append(summary)
+                else:
+                    default_summaries.append(summary)
 
-        published_summaries.sort(key=lambda x: (-float(x["score"]), str(x["oppId"])))
+        default_summaries.sort(key=lambda x: (-float(x["score"]), str(x["oppId"])))
+        resource_summaries.sort(key=lambda x: (-float(x["score"]), str(x["oppId"])))
         feed_hash = hashlib.sha256(
-            json.dumps(published_summaries, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(
+                {"default": default_summaries, "resources": resource_summaries},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
         ).hexdigest()
-
-        shards = [
-            published_summaries[i : i + SNAPSHOT_SHARD_SIZE]
-            for i in range(0, len(published_summaries), SNAPSHOT_SHARD_SIZE)
-        ]
-        if not shards:
-            shards = [[]]
 
         return {
             "visibility_updates": visibility_updates,
-            "shards": shards,
-            "total": len(published_summaries),
+            "default_shards": self._shard_list(default_summaries),
+            "resource_shards": self._shard_list(resource_summaries),
+            "default_total": len(default_summaries),
+            "resources_total": len(resource_summaries),
             "feed_hash": feed_hash,
         }
 
@@ -661,8 +710,10 @@ class PublishStage(Stage):
         stats = StageStats()
         now_iso = iso_utc(ctx.now)
         visibility_updates: list[dict[str, Any]] = outcomes["visibility_updates"]
-        shards: list[list[dict[str, Any]]] = outcomes["shards"]
-        total: int = outcomes["total"]
+        default_shards: list[list[dict[str, Any]]] = outcomes["default_shards"]
+        resource_shards: list[list[dict[str, Any]]] = outcomes["resource_shards"]
+        default_total: int = outcomes["default_total"]
+        resources_total: int = outcomes["resources_total"]
         feed_hash: str = outcomes["feed_hash"]
 
         opps_cache = ctx.load_opportunities()
@@ -680,9 +731,11 @@ class PublishStage(Stage):
         version_snap = ctx.quota.get_doc(version_ref)
         snapshot_meta = ctx.quota.get_doc(meta_snap_ref)
 
+        snap_meta_dict = snapshot_meta.to_dict() or {}
         prev_version = int((version_snap.to_dict() or {}).get("version", 0))
-        prev_hash = str((snapshot_meta.to_dict() or {}).get("feedHash", ""))
-        prev_shards = int((snapshot_meta.to_dict() or {}).get("shardCount", 0))
+        prev_hash = str(snap_meta_dict.get("feedHash", ""))
+        prev_shards = int(snap_meta_dict.get("shardCount", 0))
+        prev_res_shards = int(snap_meta_dict.get("resourcesShardCount", 0))
 
         feed_changed = (
             feed_hash != prev_hash
@@ -691,28 +744,36 @@ class PublishStage(Stage):
         )
         if feed_changed:
             next_version = prev_version + 1
-            for idx, items in enumerate(shards):
-                shard_ref = ctx.quota.db.collection("feed_snapshots").document(f"shard_{idx}")
-                ctx.quota.queue_set(
-                    shard_ref,
-                    {
-                        "shardIndex": idx,
-                        "version": next_version,
-                        "count": len(items),
-                        "items": items,
-                        "updatedAt": now_iso,
-                    },
-                )
-            for obsolete_idx in range(len(shards), prev_shards):
-                ctx.quota.queue_delete(
-                    ctx.quota.db.collection("feed_snapshots").document(f"shard_{obsolete_idx}")
-                )
+            for prefix, shard_list, prev_count in (
+                ("shard_", default_shards, prev_shards),
+                ("resources_shard_", resource_shards, prev_res_shards),
+            ):
+                for idx, items in enumerate(shard_list):
+                    shard_ref = ctx.quota.db.collection("feed_snapshots").document(f"{prefix}{idx}")
+                    ctx.quota.queue_set(
+                        shard_ref,
+                        {
+                            "shardIndex": idx,
+                            "version": next_version,
+                            "count": len(items),
+                            "items": items,
+                            "updatedAt": now_iso,
+                        },
+                    )
+                for obsolete_idx in range(len(shard_list), prev_count):
+                    ctx.quota.queue_delete(
+                        ctx.quota.db.collection("feed_snapshots").document(
+                            f"{prefix}{obsolete_idx}"
+                        )
+                    )
 
             ctx.quota.queue_set(
                 meta_snap_ref,
                 {
-                    "total": total,
-                    "shardCount": len(shards),
+                    "total": default_total,
+                    "shardCount": len(default_shards),
+                    "resourcesTotal": resources_total,
+                    "resourcesShardCount": len(resource_shards),
                     "feedHash": feed_hash,
                     "version": next_version,
                     "updatedAt": now_iso,
@@ -722,13 +783,14 @@ class PublishStage(Stage):
                 version_ref,
                 {
                     "version": next_version,
-                    "totalPublished": total,
+                    "totalPublished": default_total,
+                    "resourcesPublished": resources_total,
                     "feedHash": feed_hash,
                     "updatedAt": now_iso,
                 },
             )
-            stats.processed = max(stats.processed, total)
-            stats.succeeded = max(stats.succeeded, total)
+            stats.processed = max(stats.processed, default_total + resources_total)
+            stats.succeeded = max(stats.succeeded, default_total + resources_total)
 
         if ctx.on_before_batch_commit:
             ctx.on_before_batch_commit(self.name)

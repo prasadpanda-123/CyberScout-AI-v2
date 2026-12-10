@@ -38,6 +38,7 @@ class Category(StrEnum):
     training = 'training'
     grant = 'grant'
     conference = 'conference'
+    resource = 'resource'
 
 
 class Keyword(RootModel[str]):

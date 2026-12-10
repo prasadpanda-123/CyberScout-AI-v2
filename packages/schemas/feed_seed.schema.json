@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cyberscout.local/schemas/feed_seed.schema.json",
+  "title": "FeedSeedConfig",
+  "description": "Declarative RSS/Atom feed seed configuration loaded from feeds.seed.json without code changes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "feeds"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1,
+      "default": 1
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "feeds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SeedFeedEntry"
+      },
+      "default": []
+    }
+  },
+  "definitions": {
+    "SeedFeedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "feedUrl", "enabled"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["rss"]
+        },
+        "feedUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        }
+      }
+    }
+  }
+}

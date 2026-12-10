@@ -1,5 +1,5 @@
 {
-  "total_count": 3,
+  "total_count": 11,
   "items": [
     {
       "full_name": "CyberSecOrg/awesome-ctf-challenges",
@@ -15,9 +15,89 @@
       "full_name": "SecLab/open-bounty-bootcamp",
       "html_url": "https://github.com/SecLab/open-bounty-bootcamp",
       "owner": {"login": "SecLab"},
-      "description": "Free open-source web bug bounty training syllabus",
+      "description": "Free open-source web bug bounty training syllabus and notes",
       "topics": ["bug-bounty", "infosec"],
       "stargazers_count": 210,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "NetTools/subrecon-cli",
+      "html_url": "https://github.com/NetTools/subrecon-cli",
+      "owner": {"login": "NetTools"},
+      "description": "Fast subdomain discovery CLI scanner for reconnaissance",
+      "topics": ["cybersecurity", "recon", "scanner"],
+      "stargazers_count": 320,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "RedTeam/payload-wordlists",
+      "html_url": "https://github.com/RedTeam/payload-wordlists",
+      "owner": {"login": "RedTeam"},
+      "description": "Curated XSS and SQLi fuzzing payload wordlists",
+      "topics": ["bug-bounty", "wordlist"],
+      "stargazers_count": 180,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "AppSec/web-pentest-cheatsheet",
+      "html_url": "https://github.com/AppSec/web-pentest-cheatsheet",
+      "owner": {"login": "AppSec"},
+      "description": "Concise web pentest methodology cheatsheet and study guide",
+      "topics": ["cybersecurity", "cheatsheet"],
+      "stargazers_count": 275,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "CloudSec/iam-audit-scripts",
+      "html_url": "https://github.com/CloudSec/iam-audit-scripts",
+      "owner": {"login": "CloudSec"},
+      "description": "Open-source IAM policy inspection scripts and toolkit",
+      "topics": ["cloud-security", "scripts"],
+      "stargazers_count": 140,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "MalwareLab/rev-eng-toolkit",
+      "html_url": "https://github.com/MalwareLab/rev-eng-toolkit",
+      "owner": {"login": "MalwareLab"},
+      "description": "Binary reverse engineering analysis toolkit and plugins",
+      "topics": ["ctf", "reverse-engineering"],
+      "stargazers_count": 195,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "BlueTeam/dfir-practice-labs",
+      "html_url": "https://github.com/BlueTeam/dfir-practice-labs",
+      "owner": {"login": "BlueTeam"},
+      "description": "Hands-on digital forensics practice labs and writeups",
+      "topics": ["cybersecurity", "dfir"],
+      "stargazers_count": 160,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "OpenVRP/security-bug-bounty-program",
+      "html_url": "https://github.com/OpenVRP/security-bug-bounty-program",
+      "owner": {"login": "OpenVRP"},
+      "description": "Official OpenVRP vulnerability reward program scope and bug bounty payouts",
+      "topics": ["bug-bounty", "vrp", "security"],
+      "stargazers_count": 520,
+      "archived": false,
+      "disabled": false
+    },
+    {
+      "full_name": "CyberFellows/summer-security-fellowship-2027",
+      "html_url": "https://github.com/CyberFellows/summer-security-fellowship-2027",
+      "owner": {"login": "CyberFellows"},
+      "description": "Annual paid-stipend cybersecurity summer fellowship application portal for students",
+      "topics": ["cybersecurity", "fellowship"],
+      "stargazers_count": 310,
       "archived": false,
       "disabled": false
     },

@@ -15,7 +15,8 @@ export interface Candidate {
   markdownHash?: string | null;
   classification?: {
     title: string;
-    category: 'ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference';
+    category: 'ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference' | 'resource';
+    opportunityKind?: 'event' | 'opportunity' | 'resource' | null;
     provider: string;
     deadline?: string | null;
     summary?: string;

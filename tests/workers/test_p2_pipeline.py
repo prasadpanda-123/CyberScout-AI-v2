@@ -15,12 +15,23 @@ from urllib.parse import urlparse
 import pytest
 import yaml
 
-from packages.schemas.generated.python import Opportunity, PipelineRun, SourceConfig
-from workers.pipeline.collectors import COLLECTOR_ORDER
-from workers.pipeline.normalize import canonicalize_url, deterministic_id, is_fuzzy_duplicate
+from packages.schemas.generated.python import FeedSeedConfig, Opportunity, PipelineRun, SourceConfig
+from workers.pipeline.collectors import COLLECTOR_ORDER, collect_source, load_seed_rss_sources
+from workers.pipeline.normalize import (
+    canonicalize_url,
+    deterministic_id,
+    is_fuzzy_duplicate,
+    to_snapshot_summary,
+)
 from workers.pipeline.runner import run_pipeline
 from workers.shared.audit import verify_audit_chain
 from workers.shared.firestore_client import get_firestore_client
+from workers.shared.honesty import (
+    assert_honest_claim_text,
+    can_claim_verified_free,
+    format_email_opportunity_copy,
+    verification_badge_label,
+)
 from workers.shared.http_client import (
     USER_AGENT,
     HttpResponse,
@@ -367,8 +378,8 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
         for s in db.collection("candidates").stream()
         if (s.to_dict() or {}).get("state") == "APPROVED"
     ]
-    # 6 APPROVED candidates (2 of which share one collapsed promotedOppId for the mirror URL)
-    assert len(approved_cands) == 6
+    # 14 APPROVED candidates (10 GitHub + 2 CTFtime + 2 RSS where mirror shares oppId)
+    assert len(approved_cands) == 14
     orphan_ref = approved_cands[0].reference
     orphan_ref.update(
         {
@@ -400,23 +411,30 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
     assert verify_audit_chain(db).valid is True
 
     opps = {s.id: (s.to_dict() or {}) for s in db.collection("opportunities").stream()}
-    # Expected 4 promoted opportunities:
-    # - github awesome-ctf-challenges (active, published=True)
-    # - github open-bounty-bootcamp (active, published=True)
-    # - ctftime 25001 Global Cyber Cup 2026 (active, published=True; RSS mirror collapsed!)
-    # - ctftime 25002 Expired Old CTF 2020 (archived/expired, published=False!)
-    # - rss Open Cyber Fellowship 2026 (active, published=True; HTML stripped & utm stripped!)
-    # Note: rss 'Commercial Cloud Lab Trial' -> QUARANTINED (not in opportunities!),
-    # rss 'LinkedIn' & ctftime 25003 'Paid' & github 'archived' -> skipped!
-    assert len(opps) == 5
+    # Expected 13 promoted opportunities (10 GitHub + 2 CTFtime + 1 non-mirror RSS):
+    # - 8 GitHub resource repos (published=True, category='resource', opportunityKind='resource')
+    # - 2 GitHub opportunity repos (OpenVRP bounty & CyberFellows internship, published=True)
+    # - ctftime 25001 Global Cyber Cup 2026 (active, published=True, kind='event'; mirror collapsed)
+    # - ctftime 25002 Expired Old CTF 2020 (expired, published=False, kind='event')
+    # - rss Open Cyber Fellowship 2026 (active, published=True; HTML stripped & utm stripped)
+    assert len(opps) == 13
     for opp_data in opps.values():
         Opportunity.model_validate(opp_data)
+        assert opp_data["verifiedFree"]["state"] == "unverified"
+        assert opp_data["verifiedFree"]["evidence"] == []
+        assert opp_data["scoreBreakdown"]["evidenceConfidence"] == 0.0
+        email_line = format_email_opportunity_copy(opp_data)
+        assert "Verified Free" not in email_line
+        assert "100% free" not in email_line.lower()
 
     published_opps = [o for o in opps.values() if o["published"] is True]
     unpublished_opps = [o for o in opps.values() if o["published"] is False]
-    assert len(published_opps) == 4
+    assert len(published_opps) == 12
     assert len(unpublished_opps) == 1
     assert "Expired Old CTF 2020" in unpublished_opps[0]["title"]
+
+    ctftime_id = deterministic_id("https://ctftime.org/event/25001")
+    assert opps[ctftime_id]["opportunityKind"] == "event"
 
     fellowship_id = deterministic_id(canonicalize_url("https://grants.example.org/fellowship"))
     assert fellowship_id in opps
@@ -438,12 +456,25 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
     trial_cand = db.collection("candidates").document(trial_id).get().to_dict()
     assert trial_cand is not None and trial_cand["state"] == "QUARANTINED"
 
-    # feed_snapshots & meta/feed_version populated cleanly
+    # feed_snapshots/shard_0 excludes resources; resources_shard_0 holds the 8 GitHub resources
     feed_ver = db.collection("meta").document("feed_version").get().to_dict()
     assert feed_ver is not None and feed_ver["version"] == 1
+    assert feed_ver["totalPublished"] == 4
+    assert feed_ver["resourcesPublished"] == 8
     shard0 = db.collection("feed_snapshots").document("shard_0").get().to_dict()
     assert shard0 is not None and shard0["count"] == 4
     assert len(shard0["items"]) == 4
+    assert all(
+        item["category"] != "resource" and item["opportunityKind"] != "resource"
+        for item in shard0["items"]
+    )
+    assert all(
+        item["verifiedFreeState"] == "unverified" and item["verifiedBadge"] is None
+        for item in shard0["items"]
+    )
+    res_shard0 = db.collection("feed_snapshots").document("resources_shard_0").get().to_dict()
+    assert res_shard0 is not None and res_shard0["count"] == 8
+    assert all(item["opportunityKind"] == "resource" for item in res_shard0["items"])
 
     # 3. Re-run idempotently: conditional ETag hits 304 Not Modified; zero duplicate docs or bump
     calls_before = len(transport.calls)
@@ -455,7 +486,7 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
         logger=logger,
     )
     assert rerun.status == "succeeded"
-    assert len(list(db.collection("opportunities").stream())) == 5
+    assert len(list(db.collection("opportunities").stream())) == 13
     assert db.collection("meta").document("feed_version").get().to_dict()["version"] == 1
     # Verify If-None-Match was actually sent on conditional re-run
     get_headers = [
@@ -623,6 +654,7 @@ def test_pipeline_workflow_yaml_invariants() -> None:
 
     run_job = wf["jobs"]["run-pipeline"]
     assert run_job["timeout-minutes"] == 30
+    assert run_job["environment"] == "pipeline-dev"
     assert run_job["permissions"] == {"contents": "read"}
     assert "env" not in run_job
     assert any(
@@ -648,3 +680,102 @@ def test_pipeline_workflow_yaml_invariants() -> None:
     assert ".github/workflows/**" in codeowners
     assert "/scripts/**" in codeowners
     assert "/workers/**" in codeowners
+
+
+def test_honesty_guard_github_kinds_and_feeds_seed_config(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr("workers.shared.http_client.socket.getaddrinfo", _public_resolver)
+
+    # 1. Honesty rule: Verified Free / 100% free never emitted unless state=verified+evidence
+    for vf in (
+        {"state": "unverified", "evidence": []},
+        {"state": "conditional_free", "evidence": [{"quote": "free tier", "pageHash": "a" * 64}]},
+        {"state": "paid", "evidence": []},
+        {"state": "verified", "evidence": []},
+    ):
+        assert can_claim_verified_free(vf) is False
+        label = verification_badge_label(vf)
+        assert "verified free" not in label.lower()
+        assert "100% free" not in label.lower()
+        with pytest.raises(ValueError):
+            assert_honest_claim_text("Verified Free program", vf)
+        with pytest.raises(ValueError):
+            assert_honest_claim_text("100% free program", vf)
+
+    fake_unverified_opp = {
+        "oppId": "e" * 64,
+        "title": "100% free Verified Free CTF Lab",
+        "category": "ctf",
+        "opportunityKind": "event",
+        "provider": "CTFOrg",
+        "url": "https://example.org/ctf",
+        "lifecycle": "active",
+        "score": 50.0,
+        "priorityLabel": "Medium",
+        "verifiedFree": {"state": "unverified", "evidence": []},
+        "tags": [],
+    }
+    snap = to_snapshot_summary(fake_unverified_opp)
+    assert snap["verifiedBadge"] is None
+    assert snap["verifiedFreeState"] == "unverified"
+    assert "verified free" not in snap["verificationStatus"].lower()
+    email_copy = format_email_opportunity_copy(fake_unverified_opp)
+    assert "100% free" not in email_copy.lower()
+    assert "verified free" not in email_copy.lower()
+
+    verified_vf = {
+        "state": "verified",
+        "evidence": [{"quote": "Free for all participants", "offset": 0, "pageHash": "f" * 64}],
+    }
+    assert can_claim_verified_free(verified_vf) is True
+    assert verification_badge_label(verified_vf) == "Verified Free"
+
+    # 2. Recorded GitHub fixture normalizes 10 items: 8 resource + 2 opportunity matches
+    transport = _default_fixture_transport()
+    outcome = collect_source(
+        {
+            "id": "github-search",
+            "type": "github",
+            "enabled": True,
+            "robotsOk": True,
+            "successRate": 1.0,
+            "feedUrl": "https://api.github.com/search/repositories?q=topic:ctf",
+            "schemaVersion": 1,
+        },
+        transport=transport,
+    )
+    assert outcome.ok is True
+    assert len(outcome.items) == 10
+    resources = [i for i in outcome.items if i.category == "resource"]
+    opps = [i for i in outcome.items if i.category != "resource"]
+    assert len(resources) == 8
+    assert all(i.opportunity_kind == "resource" for i in resources)
+    assert len(opps) == 2
+    assert all(i.opportunity_kind == "opportunity" for i in opps)
+
+    # 3. feeds.seed.json: root config valid & empty; custom valid feed loads; ToS link fails
+    root_seed = FeedSeedConfig.model_validate_json(
+        (REPO_ROOT / "feeds.seed.json").read_text("utf-8")
+    )
+    assert root_seed.feeds == []
+    assert load_seed_rss_sources(REPO_ROOT / "feeds.seed.json") == []
+
+    custom_seed = tmp_path / "feeds.seed.json"
+    custom_seed.write_text(
+        '{"schemaVersion": 1, "feeds": [{"id": "rss-custom", "type": "rss", '
+        '"feedUrl": "https://feeds.example.org/rss.xml", "enabled": true}]}',
+        encoding="utf-8",
+    )
+    loaded = load_seed_rss_sources(custom_seed)
+    assert len(loaded) == 1 and loaded[0]["id"] == "rss-custom"
+
+    blocked_seed = tmp_path / "feeds.blocked.json"
+    blocked_seed.write_text(
+        '{"schemaVersion": 1, "feeds": [{"id": "rss-bad", "type": "rss", '
+        '"feedUrl": "https://www.linkedin.com/jobs/feed", "enabled": true}]}',
+        encoding="utf-8",
+    )
+    with pytest.raises(UnsafeUrlError):
+        load_seed_rss_sources(blocked_seed)

@@ -7,6 +7,7 @@ from packages.schemas.generated.python import (
     AuditLogEntry,
     Campaign,
     Candidate,
+    FeedSeedConfig,
     Opportunity,
     PipelineRun,
     SourceConfig,
@@ -20,12 +21,13 @@ def test_opportunity_requires_explicit_published_flag() -> None:
             "oppId": "a" * 64,
             "title": "Zero-Cost Cyber CTF",
             "category": "ctf",
+            "opportunityKind": "event",
             "provider": "CTFOrg",
             "url": "https://example.org/ctf",
             "lifecycle": "active",
             "published": True,
             "verifiedFree": {
-                "state": "verified_free",
+                "state": "verified",
                 "evidence": [{"quote": "Free entry", "offset": 0, "pageHash": "b" * 64}],
                 "checkedAt": "2026-11-29T00:00:00Z",
             },
@@ -140,3 +142,5 @@ def test_all_generated_models_instantiate() -> None:
     )
     assert run.status.value == "running"
     assert source.enabled is True
+    seed_cfg = FeedSeedConfig.model_validate({"schemaVersion": 1, "feeds": []})
+    assert seed_cfg.feeds == []

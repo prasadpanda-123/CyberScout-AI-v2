@@ -14,7 +14,8 @@ export interface Opportunity {
   oppId: string;
   title: string;
   summary?: string;
-  category: 'ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference';
+  category: 'ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference' | 'resource';
+  opportunityKind: 'event' | 'opportunity' | 'resource';
   provider: string;
   url: string;
   tags?: string[];
@@ -39,7 +40,7 @@ export interface Opportunity {
   schemaVersion: number;
 }
 export interface VerifiedFreeRecord {
-  state: 'verified_free' | 'conditional_free' | 'paid' | 'unknown';
+  state: 'verified' | 'unverified' | 'conditional_free' | 'paid';
   evidence: EvidenceItem[];
   checkedAt: string;
   reason?: string;

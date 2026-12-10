@@ -31,6 +31,7 @@ jobs:
        vars.PIPELINE_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: pipeline-dev
     permissions:
       contents: read
     steps:

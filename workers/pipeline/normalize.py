@@ -11,7 +11,16 @@ from html.parser import HTMLParser
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-Category = Literal["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+from workers.shared.honesty import (
+    assert_honest_claim_text,
+    can_claim_verified_free,
+    verification_badge_label,
+)
+
+Category = Literal[
+    "ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"
+]
+OpportunityKind = Literal["event", "opportunity", "resource"]
 Lifecycle = Literal["active", "closing_soon", "expired", "archived"]
 PriorityLabel = Literal["Critical", "High", "Medium", "Low"]
 
@@ -100,6 +109,66 @@ def map_category(text: str, tags: Iterable[str] = ()) -> Category:
         if any(needle in haystack for needle in needles):
             return category
     return "training"
+
+
+_GITHUB_RESOURCE_HINTS = (
+    "awesome",
+    "curated",
+    "cheatsheet",
+    "cheat sheet",
+    "wordlist",
+    "payload",
+    "scanner",
+    "toolkit",
+    "framework",
+    "cli",
+    "scripts",
+    "practice labs",
+    "writeups",
+    "syllabus",
+    "notes",
+    "study guide",
+    "roadmap",
+)
+_GITHUB_OPPORTUNITY_PATTERNS: tuple[tuple[Category, OpportunityKind, tuple[str, ...]], ...] = (
+    (
+        "internship",
+        "opportunity",
+        (
+            "fellowship application",
+            "apply for internship",
+            "summer fellowship",
+            "security fellowship",
+            "summer of code",
+            "outreachy",
+            "stipend",
+        ),
+    ),
+    (
+        "bounty",
+        "opportunity",
+        ("bug bounty program", "vulnerability reward program", "vrp scope", "bounty payouts"),
+    ),
+    ("grant", "opportunity", ("scholarship application", "microgrant", "grant program")),
+    ("cert", "opportunity", ("exam voucher", "certification voucher")),
+    ("conference", "event", ("call for papers", "conference registration", "submit cfp")),
+    ("ctf", "event", ("ctf competition", "registration open", "capture the flag event")),
+)
+
+
+def map_github_category_and_kind(
+    title: str,
+    summary: str,
+    tags: Iterable[str] = (),
+) -> tuple[Category, OpportunityKind]:
+    """Default GitHub repos to 'resource' unless strong opportunity patterns match."""
+    haystack = " ".join([title.lower(), summary.lower(), *(t.lower() for t in tags)])
+    for category, kind, patterns in _GITHUB_OPPORTUNITY_PATTERNS:
+        if any(pat in haystack for pat in patterns):
+            return category, kind
+    if any(hint in haystack for hint in _GITHUB_RESOURCE_HINTS):
+        return "resource", "resource"
+    return "resource", "resource"
 
 
 def _norm_key(value: str) -> str:
@@ -222,8 +291,9 @@ def compute_score(
         round((8.0 if len(summary) >= 40 else 4.0) + min(len(tags), 4) * 1.5 + 1.0, 2),
     )
 
-    # 5. evidenceConfidence (0..10)
-    evidence_confidence = min(10.0, float(min(evidence_count, 2) * 5))
+    # 5. evidenceConfidence (0..10): 0 unless verified with evidence
+    verified_count = evidence_count if evidence_count > 0 else 0
+    evidence_confidence = min(10.0, float(min(verified_count, 2) * 5))
 
     breakdown: dict[str, float] = {
         "topicMatch": topic_match,
@@ -247,15 +317,23 @@ def compute_score(
 
 def to_snapshot_summary(opp: dict[str, Any]) -> dict[str, Any]:
     """Compact public summary item stored inside feed_snapshots shards."""
+    vf = opp.get("verifiedFree")
+    badge = verification_badge_label(vf)
+    assert_honest_claim_text(badge, vf)
+    vf_state = str((vf or {}).get("state") or "unverified")
     return {
         "oppId": opp["oppId"],
         "title": opp["title"],
         "category": opp["category"],
+        "opportunityKind": opp.get("opportunityKind", "opportunity"),
         "provider": opp["provider"],
         "url": opp["url"],
         "deadline": opp.get("deadline"),
         "lifecycle": opp["lifecycle"],
         "score": opp["score"],
         "priorityLabel": opp["priorityLabel"],
+        "verifiedFreeState": vf_state,
+        "verifiedBadge": badge if can_claim_verified_free(vf) else None,
+        "verificationStatus": badge,
         "tags": opp.get("tags", [])[:8],
     }

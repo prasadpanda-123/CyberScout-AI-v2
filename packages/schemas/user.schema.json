@@ -58,7 +58,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+            "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"]
           }
         },
         "keywords": {

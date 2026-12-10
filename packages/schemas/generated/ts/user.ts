@@ -23,7 +23,7 @@ export interface UserConsent {
   at: string;
 }
 export interface UserPreferences {
-  categories?: ('ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference')[];
+  categories?: ('ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference' | 'resource')[];
   keywords?: string[];
   digestFreq?: 'weekly' | 'daily' | 'none';
   push?: boolean;

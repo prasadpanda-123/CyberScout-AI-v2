@@ -20,6 +20,13 @@ class Category(StrEnum):
     training = 'training'
     grant = 'grant'
     conference = 'conference'
+    resource = 'resource'
+
+
+class OpportunityKind(StrEnum):
+    event = 'event'
+    opportunity = 'opportunity'
+    resource = 'resource'
 
 
 class Lifecycle(StrEnum):
@@ -61,10 +68,10 @@ class EvidenceItem(BaseModel):
 
 
 class State(StrEnum):
-    verified_free = 'verified_free'
+    verified = 'verified'
+    unverified = 'unverified'
     conditional_free = 'conditional_free'
     paid = 'paid'
-    unknown = 'unknown'
 
 
 class VerifiedFreeRecord(BaseModel):
@@ -122,6 +129,7 @@ class Opportunity(BaseModel):
     title: Annotated[str, Field(max_length=300, min_length=1)]
     summary: Annotated[str | None, Field(max_length=2000)] = None
     category: Category
+    opportunityKind: OpportunityKind
     provider: Annotated[str, Field(max_length=200, min_length=1)]
     url: AnyUrl
     tags: list[str] | None = []

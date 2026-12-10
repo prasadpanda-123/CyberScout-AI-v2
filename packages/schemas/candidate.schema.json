@@ -44,7 +44,11 @@
         "title": { "type": "string", "minLength": 1 },
         "category": {
           "type": "string",
-          "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+          "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"]
+        },
+        "opportunityKind": {
+          "type": ["string", "null"],
+          "enum": ["event", "opportunity", "resource", null]
         },
         "provider": { "type": "string", "minLength": 1 },
         "deadline": { "type": ["string", "null"], "format": "date-time" },

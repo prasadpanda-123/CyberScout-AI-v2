@@ -19,6 +19,7 @@ export const ALL_CATEGORIES: readonly OpportunityCategory[] = [
   'training',
   'grant',
   'conference',
+  'resource',
 ];
 
 function timestampToIso(value: unknown): string {

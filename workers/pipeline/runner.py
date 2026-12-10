@@ -9,12 +9,13 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from google.cloud import firestore
 
 from packages.schemas.generated.python import PipelineRun
-from workers.pipeline.collectors import DEFAULT_SEED_SOURCES
+from workers.pipeline.collectors import DEFAULT_SEED_SOURCES, load_seed_rss_sources
 from workers.pipeline.stages import (
     STAGE_REGISTRY,
     PipelineContext,
@@ -44,28 +45,61 @@ class PipelineResult:
     batched_commits: int
 
 
+def sync_seed_rss_sources(
+    db: firestore.Client,
+    quota: QuotaSession | None = None,
+    seed_path: Path | None = None,
+) -> int:
+    """Sync enabled RSS entries from feeds.seed.json into Firestore sources when missing."""
+    seed_feeds = load_seed_rss_sources(seed_path)
+    if not seed_feeds:
+        return 0
+    added = 0
+    if quota is not None:
+        existing_ids = {s.id for s in quota.stream_collection(db.collection("sources"))}
+        for src in seed_feeds:
+            if src["id"] not in existing_ids:
+                quota.queue_set(db.collection("sources").document(str(src["id"])), src)
+                added += 1
+        if added:
+            quota.flush()
+        return added
+
+    existing_ids = {s.id for s in db.collection("sources").stream()}
+    batch = db.batch()
+    for src in seed_feeds:
+        if src["id"] not in existing_ids:
+            batch.set(db.collection("sources").document(str(src["id"])), src)
+            added += 1
+    if added:
+        batch.commit()
+    return added
+
+
 def seed_default_sources_if_empty(
     db: firestore.Client,
     quota: QuotaSession | None = None,
+    seed_path: Path | None = None,
 ) -> int:
-    """Seed initial P2 direct sources (GitHub Search API, CTFtime API) if none exist."""
+    """Seed initial P2 direct sources plus any feeds in feeds.seed.json when empty."""
+    combined = [*DEFAULT_SEED_SOURCES, *load_seed_rss_sources(seed_path)]
     if quota is not None:
         existing = quota.stream_collection(db.collection("sources"))
         if existing:
             return 0
-        for src in DEFAULT_SEED_SOURCES:
+        for src in combined:
             quota.queue_set(db.collection("sources").document(str(src["id"])), dict(src))
         quota.flush()
-        return len(DEFAULT_SEED_SOURCES)
+        return len(combined)
 
     existing_raw = list(db.collection("sources").limit(1).stream())
     if existing_raw:
         return 0
     batch = db.batch()
-    for src in DEFAULT_SEED_SOURCES:
+    for src in combined:
         batch.set(db.collection("sources").document(str(src["id"])), dict(src))
     batch.commit()
-    return len(DEFAULT_SEED_SOURCES)
+    return len(combined)
 
 
 def run_pipeline(
@@ -82,6 +116,7 @@ def run_pipeline(
     on_before_batch_commit: Callable[[str], None] | None = None,
     on_after_stage: Callable[[str], None] | None = None,
     seed_defaults: bool = False,
+    seed_path: Path | None = None,
 ) -> PipelineResult:
     """Execute the discovery pipeline stages with bounded Spark quota and crash resume."""
     current_time = now or datetime.now(UTC)
@@ -93,7 +128,9 @@ def run_pipeline(
     ) or None
 
     if seed_defaults:
-        seed_default_sources_if_empty(db, quota=quota)
+        seed_default_sources_if_empty(db, quota=quota, seed_path=seed_path)
+    else:
+        sync_seed_rss_sources(db, quota=quota, seed_path=seed_path)
 
     run_ref = db.collection("runs").document(run_id)
     started_iso = iso_utc(current_time)

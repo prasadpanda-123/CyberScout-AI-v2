@@ -9,6 +9,7 @@
     "oppId",
     "title",
     "category",
+    "opportunityKind",
     "provider",
     "url",
     "lifecycle",
@@ -39,7 +40,12 @@
     },
     "category": {
       "type": "string",
-      "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference"]
+      "enum": ["ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"]
+    },
+    "opportunityKind": {
+      "type": "string",
+      "enum": ["event", "opportunity", "resource"],
+      "default": "opportunity"
     },
     "provider": {
       "type": "string",
@@ -130,7 +136,7 @@
       "properties": {
         "state": {
           "type": "string",
-          "enum": ["verified_free", "conditional_free", "paid", "unknown"]
+          "enum": ["verified", "unverified", "conditional_free", "paid"]
         },
         "evidence": {
           "type": "array",

@@ -1,0 +1,6 @@
+{
+  "$schema": "./packages/schemas/feed_seed.schema.json",
+  "schemaVersion": 1,
+  "notes": "Add approved public RSS/Atom feeds here without code changes. Every feed is schema-validated and checked against ToS exclusions and robots.txt before polling.",
+  "feeds": []
+}

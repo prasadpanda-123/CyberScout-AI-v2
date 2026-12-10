@@ -8,14 +8,18 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from packages.schemas.generated.python import FeedSeedConfig
 from workers.pipeline.normalize import (
     Category,
+    OpportunityKind,
     canonicalize_url,
     deterministic_id,
     map_category,
+    map_github_category_and_kind,
     strip_html,
 )
 from workers.shared.http_client import (
@@ -23,9 +27,11 @@ from workers.shared.http_client import (
     UnsafeUrlError,
     check_robots_allowed,
     safe_fetch,
+    validate_public_url,
 )
 
 COLLECTOR_ORDER: tuple[str, ...] = ("github", "ctftime", "rss")
+DEFAULT_FEED_SEED_PATH = Path(__file__).resolve().parent.parent.parent / "feeds.seed.json"
 
 DEFAULT_GITHUB_SEARCH_URL = (
     "https://api.github.com/search/repositories"
@@ -66,12 +72,41 @@ class CollectedItem:
     source_type: str
     title: str
     category: Category
+    opportunity_kind: OpportunityKind
     provider: str
     summary: str
     deadline: str | None
     tags: list[str]
     source_hash: str
     source_score_hint: float | None = None
+
+
+def load_seed_rss_sources(seed_path: Path | None = None) -> list[dict[str, Any]]:
+    """Load, schema-validate, and SSRF/ToS-check RSS sources from feeds.seed.json."""
+    target = seed_path or DEFAULT_FEED_SEED_PATH
+    if not target.exists():
+        return []
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    cfg = FeedSeedConfig.model_validate(raw)
+    sources: list[dict[str, Any]] = []
+    for entry in cfg.feeds:
+        feed_url = str(entry.feedUrl)
+        validate_public_url(feed_url)
+        if not entry.enabled:
+            continue
+        sources.append(
+            {
+                "id": str(entry.id),
+                "type": "rss",
+                "enabled": True,
+                "robotsOk": True,
+                "successRate": 1.0,
+                "consecutiveFailureDays": 0,
+                "feedUrl": feed_url,
+                "schemaVersion": 1,
+            }
+        )
+    return sources
 
 
 @dataclass
@@ -119,6 +154,7 @@ def _safe_candidate(
     source_type: str,
     title: str,
     category: Category,
+    opportunity_kind: OpportunityKind,
     provider: str,
     summary: str,
     deadline: str | None,
@@ -148,6 +184,7 @@ def _safe_candidate(
         source_type=source_type,
         title=clean_title,
         category=category,
+        opportunity_kind=opportunity_kind,
         provider=clean_provider,
         summary=clean_summary or clean_title,
         deadline=deadline,
@@ -172,13 +209,14 @@ def _parse_github_items(raw_body: bytes, source_id: str) -> list[CollectedItem]:
         topics = [str(t) for t in repo.get("topics", []) if isinstance(t, str)]
         stars = int(repo.get("stargazers_count") or 0)
         hint = min(1.0, stars / 1000.0) if stars > 0 else 0.1
-        category = map_category(f"{full_name} {desc}", topics)
+        category, opp_kind = map_github_category_and_kind(full_name, desc, topics)
         item = _safe_candidate(
             raw_url=html_url,
             source_id=source_id,
             source_type="github",
             title=full_name,
             category=category,
+            opportunity_kind=opp_kind,
             provider=owner,
             summary=desc or f"GitHub repository {full_name}",
             deadline=None,
@@ -226,6 +264,7 @@ def _parse_ctftime_items(raw_body: bytes, source_id: str) -> list[CollectedItem]
             source_type="ctftime",
             title=title,
             category="ctf",
+            opportunity_kind="event",
             provider=provider,
             summary=summary,
             deadline=deadline,
@@ -291,12 +330,18 @@ def _parse_rss_or_atom_items(
             if child.tag.rsplit("}", 1)[-1].lower() == "category"
         ]
         category = map_category(f"{title} {summary}", tags)
+        opp_kind: OpportunityKind = (
+            "event"
+            if category in {"ctf", "conference"}
+            else ("resource" if category == "resource" else "opportunity")
+        )
         item = _safe_candidate(
             raw_url=link,
             source_id=source_id,
             source_type="rss",
             title=title,
             category=category,
+            opportunity_kind=opp_kind,
             provider=item_provider,
             summary=summary or title,
             deadline=pub_date if "deadline" in summary.lower() else None,
