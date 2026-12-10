@@ -18,8 +18,11 @@ from scripts import check_bundle_budget
 from scripts.check_bundle_budget import measure_initial_js_gzip_bytes
 from scripts.check_static_csp import (
     _HostingStaticHandler,
+    _port_is_open,
     _ReusableThreadingHTTPServer,
+    build_headless_browser_command,
     load_hosting_rules,
+    open_headless_cdp_browser,
     resolve_headers_for_path,
 )
 from scripts.post_deploy_smoke import run_smoke_check
@@ -197,3 +200,53 @@ def test_deploy_firebase_workflow_enforces_gates_and_fail_closed_defaults() -> N
     assert "github.event_name == 'workflow_dispatch'" in prod_job["if"]
     assert "github.event.inputs.target == 'prod'" in prod_job["if"]
     assert "github.event.inputs.confirm == 'prod'" in prod_job["if"]
+
+
+def test_headless_cdp_launcher_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    with monkeypatch.context() as mp:
+        mp.delenv("CI", raising=False)
+        dev_cmd = build_headless_browser_command(
+            "/usr/bin/google-chrome",
+            headless_flag="--headless=new",
+            debug_port=45123,
+            profile_dir=tmp_path / "prof",
+        )
+        assert "--no-sandbox" not in dev_cmd
+        assert "--disable-setuid-sandbox" not in dev_cmd
+        assert "--disable-gpu-sandbox" not in dev_cmd
+        assert "--remote-allow-origins=*" not in dev_cmd
+        assert "--remote-allow-origins=http://127.0.0.1:45123" in dev_cmd
+
+        mp.setenv("CI", "true")
+        ci_cmd = build_headless_browser_command(
+            "/usr/bin/google-chrome",
+            headless_flag="--headless=new",
+            debug_port=45123,
+            profile_dir=tmp_path / "prof",
+        )
+        assert "--no-sandbox" in ci_cmd
+        assert "--disable-setuid-sandbox" in ci_cmd
+        assert "--disable-gpu-sandbox" in ci_cmd
+        assert "--remote-allow-origins=http://127.0.0.1:45123" in ci_cmd
+
+    created_dirs: list[Path] = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def _spy_mkdtemp(*args: object, **kwargs: object) -> str:
+        path_str = str(real_mkdtemp(*args, **kwargs))  # type: ignore[arg-type]
+        created_dirs.append(Path(path_str))
+        return path_str
+
+    monkeypatch.setattr(tempfile, "mkdtemp", _spy_mkdtemp)
+    with open_headless_cdp_browser() as (debug_port, _target_id, cdp):
+        assert created_dirs and created_dirs[-1].is_dir()
+        assert _port_is_open(debug_port)
+        res = cdp.call("Runtime.evaluate", {"expression": "1 + 1", "returnByValue": True})
+        assert res["result"]["value"] == 2
+
+    assert created_dirs and not created_dirs[-1].exists()
+    assert not _port_is_open(debug_port)

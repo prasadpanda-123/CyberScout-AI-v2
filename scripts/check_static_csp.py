@@ -204,13 +204,77 @@ def _open_or_find_page_target(port: int) -> tuple[str, str]:
     raise RuntimeError("No page target available in /json/list or /json/new")
 
 
+def _is_ci_env() -> bool:
+    return os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _port_is_open(port: int) -> bool:
+    with contextlib.suppress(OSError):
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return True
+    return False
+
+
+def _cleanup_profile_dir(prof_dir: Path) -> None:
+    """Remove temporary browser profile directory and fail if artifacts remain."""
+    for _ in range(10):
+        if not prof_dir.exists():
+            return
+        with contextlib.suppress(OSError):
+            shutil.rmtree(prof_dir)
+        if not prof_dir.exists():
+            return
+        time.sleep(0.1)
+    shutil.rmtree(prof_dir)
+    if prof_dir.exists():
+        raise RuntimeError(f"Failed to delete temporary profile dir: {prof_dir}")
+
+
+def build_headless_browser_command(
+    browser_bin: str,
+    *,
+    headless_flag: str,
+    debug_port: int,
+    profile_dir: Path,
+    extra_flags: tuple[str, ...] = (),
+    ci_mode: bool | None = None,
+) -> list[str]:
+    """Build Chromium/Edge CLI flags with CI-only sandbox disable and exact CDP origin."""
+    use_ci_sandbox = _is_ci_env() if ci_mode is None else ci_mode
+    cmd = [
+        browser_bin,
+        headless_flag,
+        "--disable-gpu",
+    ]
+    if use_ci_sandbox:
+        cmd.extend(["--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu-sandbox"])
+    cmd.extend(
+        [
+            "--disable-dev-shm-usage",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-extensions",
+            "--disable-sync",
+            "--mute-audio",
+            "--remote-debugging-address=127.0.0.1",
+            f"--remote-debugging-port={debug_port}",
+            f"--remote-allow-origins=http://127.0.0.1:{debug_port}",
+            f"--user-data-dir={profile_dir}",
+            *extra_flags,
+            "about:blank",
+        ]
+    )
+    return cmd
+
+
 @contextlib.contextmanager
 def open_headless_cdp_browser(
     *,
     extra_flags: tuple[str, ...] = (),
     timeout_s: float = 30.0,
 ) -> Iterator[tuple[int, str, _SimpleCdpClient]]:
-    """Launch headless Chromium/Edge with CI-safe flags and yield (debug_port, target_id, cdp)."""
+    """Launch headless Chromium/Edge and yield (debug_port, target_id, cdp)."""
     candidates = _find_browser_candidates()
     if not candidates:
         raise RuntimeError("No Chrome/Chromium/Edge binary found for headless CSP check.")
@@ -219,85 +283,76 @@ def open_headless_cdp_browser(
     for browser_bin in candidates:
         for headless_flag in ("--headless=new", "--headless"):
             debug_port = _free_port()
-            with tempfile.TemporaryDirectory(
-                prefix="cyberscout-cdp-", ignore_cleanup_errors=True
-            ) as prof_str:
-                prof_dir = Path(prof_str)
-                stderr_path = prof_dir / "browser-stderr.log"
-                cmd = [
-                    browser_bin,
-                    headless_flag,
-                    "--disable-gpu",
-                    "--disable-gpu-sandbox",
-                    "--no-sandbox",
-                    "--disable-setuid-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-background-networking",
-                    "--disable-extensions",
-                    "--disable-sync",
-                    "--mute-audio",
-                    "--remote-debugging-address=127.0.0.1",
-                    f"--remote-debugging-port={debug_port}",
-                    "--remote-allow-origins=*",
-                    f"--user-data-dir={prof_dir}",
-                    *extra_flags,
-                    "about:blank",
-                ]
-                stderr_fh = stderr_path.open("w+", encoding="utf-8", errors="replace")
-                proc = subprocess.Popen(  # noqa: S603
-                    cmd, stdout=stderr_fh, stderr=subprocess.STDOUT
-                )
-                ws_url = ""
-                target_id = ""
-                active_port = debug_port
-                poll_err = ""
-                try:
-                    deadline = time.monotonic() + timeout_s
-                    while time.monotonic() < deadline:
-                        if proc.poll() is not None:
-                            poll_err = f"exited immediately with code {proc.returncode}"
-                            break
-                        active_port = _read_devtools_port(prof_dir, debug_port)
-                        try:
-                            target_id, ws_url = _open_or_find_page_target(active_port)
-                            break
-                        except Exception as exc:
-                            poll_err = f"{type(exc).__name__}: {exc}"
-                            time.sleep(0.25)
-
-                    if not ws_url:
-                        stderr_fh.flush()
-                        tail = ""
-                        with contextlib.suppress(OSError):
-                            log_text = stderr_path.read_text(encoding="utf-8", errors="replace")
-                            tail = " | ".join(log_text.splitlines()[-15:])
-                        diagnostics.append(
-                            f"bin={browser_bin} flag={headless_flag} port={active_port} "
-                            f"rc={proc.poll()} err={poll_err} stderr={tail}"
-                        )
-                        continue
-
-                    cdp = _SimpleCdpClient(ws_url)
+            prof_dir = Path(tempfile.mkdtemp(prefix="cyberscout-cdp-"))
+            stderr_path = prof_dir / "browser-stderr.log"
+            cmd = build_headless_browser_command(
+                browser_bin,
+                headless_flag=headless_flag,
+                debug_port=debug_port,
+                profile_dir=prof_dir,
+                extra_flags=extra_flags,
+            )
+            stderr_fh = stderr_path.open("w+", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(  # noqa: S603
+                cmd, stdout=stderr_fh, stderr=subprocess.STDOUT
+            )
+            ws_url = ""
+            target_id = ""
+            active_port = debug_port
+            poll_err = ""
+            try:
+                deadline = time.monotonic() + timeout_s
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        poll_err = f"exited immediately with code {proc.returncode}"
+                        break
+                    active_port = _read_devtools_port(prof_dir, debug_port)
                     try:
-                        yield active_port, target_id, cdp
-                        return
-                    finally:
-                        with contextlib.suppress(Exception):
-                            cdp.call("Browser.close")
-                        cdp.close()
+                        target_id, ws_url = _open_or_find_page_target(active_port)
+                        break
+                    except Exception as exc:
+                        poll_err = f"{type(exc).__name__}: {exc}"
+                        time.sleep(0.25)
+
+                if not ws_url:
+                    stderr_fh.flush()
+                    tail = ""
+                    with contextlib.suppress(OSError):
+                        log_text = stderr_path.read_text(encoding="utf-8", errors="replace")
+                        tail = " | ".join(log_text.splitlines()[-15:])
+                    diagnostics.append(
+                        f"bin={browser_bin} flag={headless_flag} port={active_port} "
+                        f"rc={proc.poll()} err={poll_err} stderr={tail}"
+                    )
+                    continue
+
+                cdp = _SimpleCdpClient(ws_url)
+                try:
+                    yield active_port, target_id, cdp
+                    return
                 finally:
+                    with contextlib.suppress(Exception):
+                        cdp.call("Browser.close")
+                    cdp.close()
+            finally:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
                     try:
                         proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                            proc.wait(timeout=5)
-                    stderr_fh.close()
+                        proc.kill()
+                        proc.wait(timeout=5)
+                stderr_fh.close()
+                close_deadline = time.monotonic() + 3.0
+                while time.monotonic() < close_deadline and _port_is_open(active_port):
+                    time.sleep(0.1)
+                if _port_is_open(active_port):
+                    raise RuntimeError(
+                        f"CDP debug port {active_port} stayed open after browser shutdown."
+                    )
+                _cleanup_profile_dir(prof_dir)
 
     detail = " ;; ".join(diagnostics)
     raise RuntimeError(f"Headless browser failed to expose CDP target ({detail}).")
@@ -315,6 +370,7 @@ class _SimpleCdpClient:
         handshake = (
             f"GET /{path} HTTP/1.1\r\n"
             f"Host: {host_port}\r\n"
+            f"Origin: http://{host_port}\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {key}\r\n"
