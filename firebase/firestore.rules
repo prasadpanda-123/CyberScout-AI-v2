@@ -1,53 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
-    }
-
     function own(uid) {
-      return signedIn() && request.auth.uid == uid;
-    }
-
-    function allowedUserKeys() {
-      return [
-        'email',
-        'displayName',
-        'role',
-        'status',
-        'consent',
-        'prefs',
-        'createdAt',
-        'schemaVersion'
-      ];
-    }
-
-    function requiredUserCreateKeys() {
-      return ['email', 'role', 'status', 'consent', 'createdAt', 'schemaVersion'];
-    }
-
-    function lockedUserFields() {
-      return ['role', 'status', 'email', 'createdAt', 'schemaVersion'];
-    }
-
-    function validConsent(consent) {
-      return consent is map
-        && consent.keys().hasOnly(['announcements', 'digest', 'at'])
-        && consent.keys().hasAll(['announcements', 'digest', 'at'])
-        && consent.announcements is bool
-        && consent.digest is bool
-        && consent.at is timestamp
-        && ((!consent.announcements && !consent.digest)
-            || request.auth.token.email_verified == true);
-    }
-
-    function validPrefs(prefs) {
-      return prefs is map
-        && prefs.keys().hasOnly(['categories', 'keywords', 'digestFreq', 'push'])
-        && (!('categories' in prefs) || prefs.categories is list)
-        && (!('keywords' in prefs) || prefs.keywords is list)
-        && (!('digestFreq' in prefs) || prefs.digestFreq in ['weekly', 'daily', 'none'])
-        && (!('push' in prefs) || prefs.push is bool);
+      return request.auth != null && request.auth.uid == uid;
     }
 
     match /feed_snapshots/{docId} {
@@ -66,11 +21,35 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
+      function validConsent(consent) {
+        return consent is map
+          && consent.keys().hasOnly(['announcements', 'digest', 'at'])
+          && consent.keys().hasAll(['announcements', 'digest', 'at'])
+          && consent.announcements is bool
+          && consent.digest is bool
+          && consent.at is timestamp
+          && ((!consent.announcements && !consent.digest)
+              || request.auth.token.email_verified == true);
+      }
+
+      function validPrefs(prefs) {
+        return prefs is map
+          && prefs.keys().hasOnly(['categories', 'keywords', 'digestFreq', 'push'])
+          && (!('categories' in prefs) || prefs.categories is list)
+          && (!('keywords' in prefs) || prefs.keywords is list)
+          && (!('digestFreq' in prefs) || prefs.digestFreq in ['weekly', 'daily', 'none'])
+          && (!('push' in prefs) || prefs.push is bool);
+      }
+
       allow read: if own(uid);
 
       allow create: if own(uid)
-        && request.resource.data.keys().hasOnly(allowedUserKeys())
-        && request.resource.data.keys().hasAll(requiredUserCreateKeys())
+        && request.resource.data.keys().hasOnly([
+          'email', 'displayName', 'role', 'status', 'consent', 'prefs', 'createdAt', 'schemaVersion'
+        ])
+        && request.resource.data.keys().hasAll([
+          'email', 'role', 'status', 'consent', 'createdAt', 'schemaVersion'
+        ])
         && request.resource.data.role == 'viewer'
         && request.resource.data.status == 'active'
         && request.auth.token.email is string
@@ -82,8 +61,12 @@ service cloud.firestore {
         && (!('prefs' in request.resource.data) || validPrefs(request.resource.data.prefs));
 
       allow update: if own(uid)
-        && request.resource.data.keys().hasOnly(allowedUserKeys())
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(lockedUserFields())
+        && request.resource.data.keys().hasOnly([
+          'email', 'displayName', 'role', 'status', 'consent', 'prefs', 'createdAt', 'schemaVersion'
+        ])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'status', 'email', 'createdAt', 'schemaVersion'
+        ])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['consent'])
             || validConsent(request.resource.data.consent))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['prefs'])
