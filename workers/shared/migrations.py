@@ -16,7 +16,7 @@ from packages.schemas.generated.python import Candidate, Opportunity, PipelineRu
 
 CURRENT_OPPORTUNITY_SCHEMA_VERSION = 3
 CURRENT_CANDIDATE_SCHEMA_VERSION = 3
-CURRENT_RUN_SCHEMA_VERSION = 2
+CURRENT_RUN_SCHEMA_VERSION = 3
 
 _VALID_CATEGORIES = frozenset(
     {"ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"}
@@ -511,6 +511,21 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
         raw_status = "failed"
         reasons.append("unknown_enum:run.status")
 
+    stages_norm: dict[str, dict[str, Any]] = {}
+    for k, v in dict(raw.get("stages") or {}).items():
+        if isinstance(v, Mapping):
+            stages_norm[str(k)] = {
+                "processed": int(v.get("processed", 0)),
+                "succeeded": int(v.get("succeeded", 0)),
+                "skipped": int(v.get("skipped", 0)),
+                "failed": int(v.get("failed", 0)),
+                "durationMs": int(v.get("durationMs", 0)),
+                "reasonCodes": {
+                    str(rk): int(rv) for rk, rv in dict(v.get("reasonCodes") or {}).items()
+                },
+                "errors": [str(e) for e in list(v.get("errors") or [])],
+            }
+
     candidate_run: dict[str, Any] = {
         "id": str(raw.get("id") or "migrated-run"),
         "trigger": raw.get("trigger")
@@ -518,11 +533,12 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
         else "manual",
         "startedAt": raw.get("startedAt") or now_iso,
         "finishedAt": raw.get("finishedAt"),
-        "stages": dict(raw.get("stages") or {}),
+        "stages": stages_norm,
         "status": raw_status,
         "quota": raw.get("quota"),
         "rawArchive": raw.get("rawArchive"),
         "aiBudgets": raw.get("aiBudgets"),
+        "discoveryDomains": [str(d) for d in list(raw.get("discoveryDomains") or [])],
         "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
     }
     try:
@@ -539,6 +555,7 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
             "quota": None,
             "rawArchive": None,
             "aiBudgets": None,
+            "discoveryDomains": [],
             "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
         }
         validated = PipelineRun.model_validate(fallback_run).model_dump(mode="json")

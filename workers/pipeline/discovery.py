@@ -1,4 +1,4 @@
-"""Tavily AI search discovery client with strict credit caps and untrusted-URL validation."""
+"""Tavily AI search discovery client with credit caps, domain filters, and SSRF guards."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-from workers.pipeline.config import AiPipelineConfig
+from workers.pipeline.config import AiPipelineConfig, TavilyQuerySpec
 from workers.pipeline.normalize import canonicalize_url, deterministic_id
 from workers.shared.http_client import (
     HttpTransport,
@@ -33,7 +33,7 @@ class DiscoveredCandidate:
 
 @dataclass
 class DiscoveryOutcome:
-    """Telemetry and accepted candidates from one Tavily discovery run (counts/IDs only)."""
+    """Telemetry and accepted candidates from one Tavily discovery run (counts/domains only)."""
 
     ok: bool = True
     skipped: bool = False
@@ -44,6 +44,7 @@ class DiscoveryOutcome:
     urls_duplicate: int = 0
     http_status: int | None = None
     error: str | None = None
+    domains_seen: list[str] = field(default_factory=list)
     items: list[DiscoveredCandidate] = field(default_factory=list)
     archive_records: list[dict[str, Any]] = field(default_factory=list)
 
@@ -67,25 +68,34 @@ def discover_via_tavily(
         return DiscoveryOutcome(ok=True, skipped=True, error="missing_api_key")
 
     credit_per_query = 2 if config.tavily_search_depth == "advanced" else 1
-    queries = list(config.tavily_queries)[: config.tavily_max_queries_per_run]
+    specs: list[TavilyQuerySpec] = list(
+        config.tavily_query_specs
+        if config.tavily_query_specs
+        else (TavilyQuerySpec(query=q) for q in config.tavily_queries)
+    )[: config.tavily_max_queries_per_run]
+
     outcome = DiscoveryOutcome()
     seen_ids: set[str] = set()
+    seen_domains: set[str] = set()
 
-    for query_idx, query in enumerate(queries):
+    for query_idx, spec in enumerate(specs):
         if outcome.queries_used >= config.tavily_max_queries_per_run:
             break
         if outcome.credits_used + credit_per_query > config.tavily_max_credits_per_run:
             break
 
-        payload = json.dumps(
-            {
-                "query": query,
-                "search_depth": config.tavily_search_depth,
-                "max_results": config.tavily_max_results_per_query,
-                "include_answer": False,
-                "include_raw_content": False,
-            }
-        ).encode("utf-8")
+        req_payload: dict[str, Any] = {
+            "query": spec.query,
+            "search_depth": config.tavily_search_depth,
+            "max_results": config.tavily_max_results_per_query,
+            "include_answer": False,
+            "include_raw_content": False,
+        }
+        if spec.include_domains:
+            req_payload["include_domains"] = list(spec.include_domains)
+        if spec.exclude_domains:
+            req_payload["exclude_domains"] = list(spec.exclude_domains)
+        payload = json.dumps(req_payload).encode("utf-8")
 
         try:
             resp = safe_fetch(
@@ -136,6 +146,9 @@ def discover_via_tavily(
             if not raw_url:
                 outcome.urls_rejected_untrusted += 1
                 continue
+            raw_host = (urlparse(raw_url).hostname or "").strip().lower().rstrip(".")
+            if raw_host:
+                seen_domains.add(raw_host)
             try:
                 validate_public_url(raw_url)
                 canon = canonicalize_url(raw_url)
@@ -187,4 +200,5 @@ def discover_via_tavily(
             }
         )
 
+    outcome.domains_seen = sorted(seen_domains)[:100]
     return outcome

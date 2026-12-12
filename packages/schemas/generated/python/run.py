@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from typing_extensions import TypeAliasType
 
 
 class Trigger(StrEnum):
@@ -18,14 +19,21 @@ class Trigger(StrEnum):
     reverify = 'reverify'
 
 
+ReasonCodesAdditionalProperty = TypeAliasType(
+    "ReasonCodesAdditionalProperty", Annotated[int, Field(ge=0)]
+)
+
+
 class Stages(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     processed: Annotated[int, Field(ge=0)]
     succeeded: Annotated[int, Field(ge=0)]
+    skipped: Annotated[int | None, Field(ge=0)] = 0
     failed: Annotated[int, Field(ge=0)]
     durationMs: Annotated[int, Field(ge=0)]
+    reasonCodes: dict[str, ReasonCodesAdditionalProperty] | None = {}
     errors: list[str] | None = None
 
 
@@ -92,4 +100,5 @@ class PipelineRun(BaseModel):
     quota: Quota | None = None
     rawArchive: RawArchive | None = None
     aiBudgets: AiBudgets | None = None
-    schemaVersion: Annotated[int, Field(ge=2)]
+    discoveryDomains: list[str] | None = []
+    schemaVersion: Annotated[int, Field(ge=3)]

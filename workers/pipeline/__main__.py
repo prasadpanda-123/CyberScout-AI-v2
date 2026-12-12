@@ -67,11 +67,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "reads": result.reads,
                 "writes": result.writes,
                 "batchedCommits": result.batched_commits,
+                "discoveryDomains": result.discovery_domains or [],
                 "stages": {
                     k: {
                         "processed": v["processed"],
                         "succeeded": v["succeeded"],
+                        "skipped": v.get("skipped", 0),
                         "failed": v["failed"],
+                        "reasonCodes": v.get("reasonCodes", {}),
                         "errorCount": len(v.get("errors", [])),
                     }
                     for k, v in result.stages.items()

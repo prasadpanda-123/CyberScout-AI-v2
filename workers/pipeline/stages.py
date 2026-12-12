@@ -5,16 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from packages.schemas.generated.python import Candidate, Opportunity
-from workers.pipeline.classify import classify_untrusted_page
+from workers.pipeline.classify import CLASSIFY_REASON_CODES, classify_untrusted_page
 from workers.pipeline.collectors import (
     COLLECTOR_ORDER,
     CollectOutcome,
@@ -22,7 +24,7 @@ from workers.pipeline.collectors import (
 )
 from workers.pipeline.config import AiPipelineConfig, load_ai_pipeline_config
 from workers.pipeline.discovery import DiscoveryOutcome, discover_via_tavily
-from workers.pipeline.extract import extract_candidate_page
+from workers.pipeline.extract import EXTRACT_REASON_CODES, extract_candidate_page
 from workers.pipeline.normalize import (
     assess_direct_source_fee,
     canonicalize_url,
@@ -58,21 +60,60 @@ def iso_utc(dt: datetime | None = None) -> str:
     return target.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_DOMAIN_BACKOFF_REASONS = frozenset(
+    {
+        "blocked_by_robots",
+        "blocked_by_tos",
+        "http_4xx",
+        "ssrf_rejected",
+        "unsupported_content_type",
+        "js_required_suspected",
+    }
+)
+_PERMANENT_EXTRACT_SKIP_REASONS = frozenset(
+    {
+        "blocked_by_robots",
+        "blocked_by_tos",
+        "ssrf_rejected",
+        "unsupported_content_type",
+        "too_large",
+        "too_short",
+        "js_required_suspected",
+    }
+)
+
+
+def _domain_from_url(url: str) -> str:
+    return (urlsplit(url).hostname or "").strip().lower().rstrip(".")
+
+
+def _domain_doc_id(domain: str) -> str:
+    return re.sub(r"[^a-z0-9.-]", "_", domain.lower())[:120] or "unknown"
+
+
 @dataclass
 class StageStats:
     processed: int = 0
     succeeded: int = 0
+    skipped: int = 0
     failed: int = 0
     duration_ms: int = 0
     errors: list[str] = field(default_factory=list)
+    reason_codes: dict[str, int] = field(default_factory=dict)
+
+    def bump_reason(self, code: str, count: int = 1) -> None:
+        key = str(code or "other_error")
+        self.reason_codes[key] = int(self.reason_codes.get(key, 0)) + count
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "processed": self.processed,
             "succeeded": self.succeeded,
+            "skipped": self.skipped,
             "failed": self.failed,
             "durationMs": self.duration_ms,
             "errors": self.errors,
+            "reasonCodes": dict(sorted(self.reason_codes.items())),
         }
 
 
@@ -113,6 +154,7 @@ class PipelineContext:
         }
     )
     raw_archive_result: RawArchiveResult | None = None
+    discovery_domains: list[str] = field(default_factory=list)
 
     def is_holder_running(self, holder: str) -> bool:
         """Return True only when the lease-holding run doc exists and is still running."""
@@ -281,6 +323,7 @@ class TavilyDiscoverStage(Stage):
         ctx.ai_budgets["tavilyQueries"] += out.queries_used
         ctx.ai_budgets["tavilyCredits"] += out.credits_used
         ctx.archive_records.extend(out.archive_records)
+        ctx.discovery_domains = sorted(set(ctx.discovery_domains) | set(out.domains_seen))
         ctx.logger.info(
             "tavily_discovered",
             extra={
@@ -293,6 +336,8 @@ class TavilyDiscoverStage(Stage):
                     "urls_returned": out.urls_returned,
                     "urls_accepted": len(out.items),
                     "urls_rejected_untrusted": out.urls_rejected_untrusted,
+                    "domains_count": len(out.domains_seen),
+                    "domains": list(out.domains_seen),
                     "http_status": out.http_status,
                     "ok": 1 if out.ok else 0,
                 },
@@ -326,8 +371,11 @@ class TavilyDiscoverStage(Stage):
             ctx.sources_cache["tavily-discovery"] = src_doc
         if out.ok:
             stats.succeeded += 1
+            stats.bump_reason("ok")
         else:
             stats.failed += 1
+            reason = out.error or "discovery_error"
+            stats.bump_reason(reason)
             if out.error:
                 stats.errors.append(f"tavily-discovery:{out.error}")
 
@@ -401,7 +449,7 @@ class TavilyDiscoverStage(Stage):
 
 
 class ExtractStage(Stage):
-    """Stage 2 (P3): Robots-respecting, 2 MB capped readable extraction (<= 2 KB excerpts in DB)."""
+    """Stage 2 (P3): Robots-respecting, domain-backed-off, 2 MB capped readable extraction."""
 
     name = "extract"
 
@@ -410,10 +458,59 @@ class ExtractStage(Stage):
 
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         updates: list[dict[str, Any]] = []
+        dirty_domains: dict[str, dict[str, Any]] = {}
+        domain_health: dict[str, dict[str, Any]] = {}
+        reason_counts: dict[str, int] = {}
+        backoff_skipped = 0
         firecrawl_used = 0
+        now_iso = iso_utc(ctx.now)
+
+        if items:
+            health_col = (
+                ctx.quota.db.collection("sources").document("extract-domains").collection("health")
+            )
+            for snap in ctx.quota.stream_collection(health_col):
+                data = snap.to_dict() or {}
+                dom = str(data.get("domain") or snap.id).lower()
+                domain_health[dom] = dict(data)
+
         for cand in items:
             cand_id = str(cand["id"])
+            url = str(cand["url"])
+            domain = _domain_from_url(url)
             try:
+                prev_dom = domain_health.get(domain, {}) if domain else {}
+                backoff_until = parse_iso_datetime(str(prev_dom.get("backoffUntil") or ""))
+                if domain and backoff_until is not None and backoff_until > ctx.now:
+                    cached_reason = str(prev_dom.get("lastReason") or "blocked_by_robots")
+                    if cached_reason not in EXTRACT_REASON_CODES:
+                        cached_reason = "other_error"
+                    reason_counts[cached_reason] = reason_counts.get(cached_reason, 0) + 1
+                    backoff_skipped += 1
+                    prev_dom["skips"] = int(prev_dom.get("skips", 0)) + 1
+                    prev_dom["updatedAt"] = now_iso
+                    domain_health[domain] = prev_dom
+                    dirty_domains[domain] = prev_dom
+                    updates.append(
+                        {
+                            "id": cand_id,
+                            "outcome": "skipped",
+                            "reason_code": cached_reason,
+                            "error": f"domain_backoff:{cached_reason}",
+                            "doc": migrate_candidate(
+                                {
+                                    **cand,
+                                    "state": "FAILED",
+                                    "retries": int(cand.get("retries", 0)) + 1,
+                                    "lastError": f"domain_backoff:{cached_reason}",
+                                    "lease": None,
+                                },
+                                now=ctx.now,
+                            ).doc,
+                        }
+                    )
+                    continue
+
                 remaining_fc = max(
                     0,
                     ctx.config.firecrawl_max_pages_per_run
@@ -421,7 +518,7 @@ class ExtractStage(Stage):
                     - firecrawl_used,
                 )
                 res = extract_candidate_page(
-                    str(cand["url"]),
+                    url,
                     config=ctx.config,
                     transport=ctx.transport,
                     firecrawl_api_key=ctx.firecrawl_api_key,
@@ -429,20 +526,64 @@ class ExtractStage(Stage):
                 )
                 if res.used_firecrawl:
                     firecrawl_used += 1
+
+                if domain:
+                    attempts = int(prev_dom.get("attempts", 0)) + 1
+                    successes = int(prev_dom.get("successes", 0)) + (1 if res.ok else 0)
+                    skips = int(prev_dom.get("skips", 0)) + (0 if res.ok else 1)
+                    if res.ok:
+                        consec_blocked = 0
+                        next_backoff: str | None = None
+                    elif res.reason_code in _DOMAIN_BACKOFF_REASONS:
+                        consec_blocked = int(prev_dom.get("consecutiveBlocked", 0)) + 1
+                        min_att = ctx.config.domain_backoff_min_attempts
+                        if consec_blocked >= min_att:
+                            days = min(
+                                ctx.config.domain_backoff_max_days,
+                                ctx.config.domain_backoff_base_days
+                                * (2 ** min(6, consec_blocked - min_att)),
+                            )
+                            next_backoff = iso_utc(ctx.now + timedelta(days=days))
+                        else:
+                            next_backoff = prev_dom.get("backoffUntil")
+                    else:
+                        consec_blocked = int(prev_dom.get("consecutiveBlocked", 0))
+                        next_backoff = prev_dom.get("backoffUntil")
+                    dom_doc = {
+                        "domain": domain,
+                        "attempts": attempts,
+                        "successes": successes,
+                        "skips": skips,
+                        "consecutiveBlocked": consec_blocked,
+                        "successRate": round(float(successes) / float(attempts), 4),
+                        "lastReason": res.reason_code,
+                        "backoffUntil": next_backoff,
+                        "updatedAt": now_iso,
+                    }
+                    domain_health[domain] = dom_doc
+                    dirty_domains[domain] = dom_doc
+
                 if not res.ok:
                     retries = int(cand.get("retries", 0)) + 1
-                    err_code = res.error or "extract_failed"
-                    next_state = (
-                        "FAILED"
-                        if retries >= MAX_RETRIES
-                        or err_code.startswith("unsafe_url:")
-                        or err_code == "robots_disallowed"
-                        else "DISCOVERED"
+                    reason_code = (
+                        res.reason_code
+                        if res.reason_code in EXTRACT_REASON_CODES
+                        else "other_error"
                     )
+                    err_code = reason_code
+                    is_terminal = (
+                        retries >= MAX_RETRIES
+                        or reason_code in _PERMANENT_EXTRACT_SKIP_REASONS
+                        or (reason_code == "http_4xx" and res.http_status != 429)
+                    )
+                    next_state = "FAILED" if is_terminal else "DISCOVERED"
+                    reason_counts[reason_code] = reason_counts.get(reason_code, 0) + 1
+                    outcome_kind = "skipped" if res.expected_skip else "failed"
                     updates.append(
                         {
                             "id": cand_id,
-                            "ok": False,
+                            "outcome": outcome_kind,
+                            "reason_code": reason_code,
                             "error": err_code,
                             "doc": migrate_candidate(
                                 {
@@ -488,14 +629,19 @@ class ExtractStage(Stage):
                         "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                     }
                 ).model_dump(mode="json")
-                updates.append({"id": cand_id, "ok": True, "doc": updated_doc})
+                reason_counts["ok"] = reason_counts.get("ok", 0) + 1
+                updates.append(
+                    {"id": cand_id, "outcome": "ok", "reason_code": "ok", "doc": updated_doc}
+                )
             except Exception as exc:
                 retries = int(cand.get("retries", 0)) + 1
                 err_code = f"extract_exc:{type(exc).__name__}"
+                reason_counts["other_error"] = reason_counts.get("other_error", 0) + 1
                 updates.append(
                     {
                         "id": cand_id,
-                        "ok": False,
+                        "outcome": "failed",
+                        "reason_code": "other_error",
                         "error": err_code,
                         "doc": migrate_candidate(
                             {
@@ -510,21 +656,49 @@ class ExtractStage(Stage):
                     }
                 )
         ctx.ai_budgets["firecrawlPages"] += firecrawl_used
-        return {"updates": updates}
+        if items:
+            ctx.logger.info(
+                "extract_batch_finished",
+                extra={
+                    "run_id": ctx.run_id,
+                    "stage": self.name,
+                    "counts": {
+                        "selected": len(items),
+                        "backoff_skipped": backoff_skipped,
+                        "firecrawl_used": firecrawl_used,
+                        "reason_codes": dict(sorted(reason_counts.items())),
+                    },
+                },
+            )
+        return {"updates": updates, "domain_updates": list(dirty_domains.values())}
 
     def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
         stats = StageStats()
         for entry in outcomes["updates"]:
             stats.processed += 1
             ctx.touched_candidate_ids.add(entry["id"])
-            if entry["ok"]:
+            reason_code = str(entry.get("reason_code") or "other_error")
+            stats.bump_reason(reason_code)
+            outcome_kind = entry.get("outcome")
+            if outcome_kind == "ok":
                 stats.succeeded += 1
+            elif outcome_kind == "skipped":
+                stats.skipped += 1
             else:
                 stats.failed += 1
                 stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
             ctx.quota.queue_set(
                 ctx.quota.db.collection("candidates").document(entry["id"]),
                 entry["doc"],
+            )
+        for dom_doc in outcomes.get("domain_updates", []):
+            dom_id = _domain_doc_id(str(dom_doc.get("domain") or ""))
+            ctx.quota.queue_set(
+                ctx.quota.db.collection("sources")
+                .document("extract-domains")
+                .collection("health")
+                .document(dom_id),
+                dom_doc,
             )
         if ctx.on_before_batch_commit:
             ctx.on_before_batch_commit(self.name)
@@ -542,6 +716,7 @@ class ClassifyStage(Stage):
 
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         updates: list[dict[str, Any]] = []
+        reason_counts: dict[str, int] = {}
         for cand in items:
             cand_id = str(cand["id"])
             try:
@@ -597,6 +772,14 @@ class ClassifyStage(Stage):
                 if res.fallback_used:
                     ctx.ai_budgets["aiFallbacks"] += 1
 
+                reason_code = (
+                    res.reason_code
+                    if res.reason_code in CLASSIFY_REASON_CODES
+                    else "provider_error"
+                )
+                detail_code = res.detail_code or reason_code
+                reason_counts[reason_code] = reason_counts.get(reason_code, 0) + 1
+
                 ctx.logger.info(
                     "candidate_classified",
                     extra={
@@ -605,15 +788,65 @@ class ClassifyStage(Stage):
                         "item_id": cand_id[:16],
                         "counts": {
                             "provider": res.provider,
+                            "reason": reason_code,
+                            "detail": detail_code,
                             "fallback_used": 1 if res.fallback_used else 0,
                             "injection_flagged": 1 if res.injection_flagged else 0,
                         },
                     },
                 )
+
+                retries = int(cand.get("retries", 0))
+                next_state = "CLASSIFIED"
+                outcome_kind = "ok"
+                last_err: str | None = None
+                verification_doc = cand.get("verification")
+
+                if reason_code == "ok":
+                    outcome_kind = "ok"
+                    next_state = "CLASSIFIED"
+                elif reason_code == "skipped_not_opportunity":
+                    outcome_kind = "skipped"
+                    next_state = "REJECTED"
+                    last_err = reason_code
+                    verification_doc = {
+                        "rule": "classify_prefilter",
+                        "reason": "skipped_not_opportunity",
+                        "evidence": [],
+                    }
+                elif reason_code in {"skipped_too_short", "injection_rejected"}:
+                    outcome_kind = "skipped"
+                    last_err = f"{reason_code}:{detail_code}"
+                    next_state = (
+                        "QUARANTINED" if reason_code == "injection_rejected" else "CLASSIFIED"
+                    )
+                    if reason_code == "injection_rejected":
+                        verification_doc = {
+                            "rule": "classify_safety",
+                            "reason": "injection_rejected",
+                            "evidence": [],
+                        }
+                elif reason_code == "quota_deferred":
+                    outcome_kind = "skipped"
+                    last_err = f"quota_deferred:{detail_code}"
+                    if "429" in detail_code or detail_code == "ai_run_cap_reached":
+                        retries += 1
+                        # Defer transient rate limits/caps to EXTRACTED until retries exhausted.
+                        next_state = "CLASSIFIED" if retries >= MAX_RETRIES else "EXTRACTED"
+                    else:
+                        # No AI keys configured -> continue deterministically through CLASSIFIED.
+                        next_state = "CLASSIFIED"
+                else:
+                    # provider_error / invalid_json are unexpected AI infrastructure/schema faults.
+                    outcome_kind = "failed"
+                    retries += 1
+                    last_err = f"{reason_code}:{detail_code}"
+                    next_state = "FAILED" if retries >= MAX_RETRIES else "EXTRACTED"
+
                 updated_doc = Candidate.model_validate(
                     {
                         **cand,
-                        "state": "CLASSIFIED",
+                        "state": next_state,
                         "classification": res.metadata,
                         "classificationSafety": {
                             "provider": res.provider,
@@ -622,19 +855,31 @@ class ClassifyStage(Stage):
                             "flaggedPatterns": list(res.flagged_patterns),
                             "fallbackUsed": res.fallback_used,
                         },
-                        "lastError": None,
+                        "verification": verification_doc,
+                        "retries": retries,
+                        "lastError": last_err,
                         "lease": None,
                         "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                     }
                 ).model_dump(mode="json")
-                updates.append({"id": cand_id, "ok": True, "doc": updated_doc})
-            except Exception as exc:
-                retries = int(cand.get("retries", 0)) + 1
-                err_code = f"classify_exc:{type(exc).__name__}"
                 updates.append(
                     {
                         "id": cand_id,
-                        "ok": False,
+                        "outcome": outcome_kind,
+                        "reason_code": reason_code,
+                        "error": last_err,
+                        "doc": updated_doc,
+                    }
+                )
+            except Exception as exc:
+                retries = int(cand.get("retries", 0)) + 1
+                err_code = f"classify_exc:{type(exc).__name__}"
+                reason_counts["provider_error"] = reason_counts.get("provider_error", 0) + 1
+                updates.append(
+                    {
+                        "id": cand_id,
+                        "outcome": "failed",
+                        "reason_code": "provider_error",
                         "error": err_code,
                         "doc": migrate_candidate(
                             {
@@ -648,6 +893,18 @@ class ClassifyStage(Stage):
                         ).doc,
                     }
                 )
+        if items:
+            ctx.logger.info(
+                "classify_batch_finished",
+                extra={
+                    "run_id": ctx.run_id,
+                    "stage": self.name,
+                    "counts": {
+                        "selected": len(items),
+                        "reason_codes": dict(sorted(reason_counts.items())),
+                    },
+                },
+            )
         return {"updates": updates}
 
     def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
@@ -655,8 +912,13 @@ class ClassifyStage(Stage):
         for entry in outcomes["updates"]:
             stats.processed += 1
             ctx.touched_candidate_ids.add(entry["id"])
-            if entry["ok"]:
+            reason_code = str(entry.get("reason_code") or "provider_error")
+            stats.bump_reason(reason_code)
+            outcome_kind = entry.get("outcome")
+            if outcome_kind == "ok":
                 stats.succeeded += 1
+            elif outcome_kind == "skipped":
+                stats.skipped += 1
             else:
                 stats.failed += 1
                 stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
@@ -1459,13 +1721,19 @@ class RawArchiveStage(Stage):
 
     def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
         result: RawArchiveResult = outcomes["result"]
-        stats = StageStats(processed=1 if result.status != "skipped" else 0)
-        if result.status == "archived":
-            stats.succeeded = 1
-        elif result.status == "failed":
-            # Failure to archive MUST NOT fail the pipeline run; recorded on runs/{id}.rawArchive.
-            if result.error_code:
-                stats.errors.append(result.error_code)
+        if result.status == "skipped":
+            reason = result.error_code or "no_records_to_archive"
+            stats = StageStats(processed=1, skipped=1, reason_codes={reason: 1})
+        elif result.status == "archived":
+            stats = StageStats(processed=1, succeeded=1, reason_codes={"ok": 1})
+        else:
+            reason = result.error_code or "archive_error"
+            stats = StageStats(
+                processed=1,
+                failed=1,
+                errors=[reason],
+                reason_codes={reason: 1},
+            )
 
         raw_ref = result.to_raw_ref()
         if raw_ref is not None:

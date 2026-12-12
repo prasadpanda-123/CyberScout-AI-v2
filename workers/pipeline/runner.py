@@ -55,6 +55,7 @@ class PipelineResult:
     infra_failed: bool = False
     raw_archive: dict[str, Any] | None = None
     ai_budgets: dict[str, int] | None = None
+    discovery_domains: list[str] | None = None
 
 
 def sync_seed_rss_sources(
@@ -133,11 +134,16 @@ def seed_default_sources_if_empty(
 
 
 def _compute_max_failure_rate(stage_dicts: dict[str, dict[str, Any]]) -> float:
-    rates = [
-        float(s["failed"]) / float(s["processed"])
-        for s in stage_dicts.values()
-        if int(s.get("processed", 0)) > 0
-    ]
+    rates: list[float] = []
+    for s in stage_dicts.values():
+        processed = int(s.get("processed", 0))
+        skipped = int(s.get("skipped", 0))
+        failed = int(s.get("failed", 0))
+        effective_attempts = max(0, processed - skipped)
+        if effective_attempts > 0:
+            rates.append(float(failed) / float(effective_attempts))
+        elif failed > 0:
+            rates.append(1.0)
     return round(max(rates, default=0.0), 4)
 
 
@@ -226,6 +232,7 @@ def run_pipeline(
                 "quota": quota.to_summary(),
                 "rawArchive": raw_archive_dict,
                 "aiBudgets": ai_budgets_dict,
+                "discoveryDomains": list(ctx.discovery_domains) if ctx is not None else [],
                 "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
             }
         )
@@ -280,7 +287,9 @@ def run_pipeline(
                     "counts": {
                         "processed": stats.processed,
                         "succeeded": stats.succeeded,
+                        "skipped": stats.skipped,
                         "failed": stats.failed,
+                        "reason_codes": dict(sorted(stats.reason_codes.items())),
                         "reads": quota.reads,
                         "writes": quota.writes,
                     },
@@ -353,6 +362,7 @@ def run_pipeline(
             "status": final_status,
             "counts": {
                 "failure_rate": failure_rate,
+                "discovery_domains": list(ctx.discovery_domains),
                 "reads": quota.reads,
                 "writes": quota.writes,
                 "batched_commits": quota.batched_commits,
@@ -372,4 +382,5 @@ def run_pipeline(
             ctx.raw_archive_result.to_run_dict() if ctx.raw_archive_result is not None else None
         ),
         ai_budgets=dict(ctx.ai_budgets),
+        discovery_domains=list(ctx.discovery_domains),
     )

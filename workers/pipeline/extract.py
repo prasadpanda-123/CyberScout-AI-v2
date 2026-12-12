@@ -18,11 +18,29 @@ from workers.pipeline.config import AiPipelineConfig
 from workers.shared.http_client import (
     MAX_RESPONSE_BYTES,
     HttpTransport,
+    ResponseTooLargeError,
     UnsafeUrlError,
     check_robots_allowed,
     safe_fetch,
     validate_public_url,
 )
+
+EXTRACT_REASON_CODES: tuple[str, ...] = (
+    "ok",
+    "blocked_by_robots",
+    "blocked_by_tos",
+    "http_4xx",
+    "http_5xx",
+    "timeout",
+    "too_large",
+    "too_short",
+    "unsupported_content_type",
+    "ssrf_rejected",
+    "js_required_suspected",
+    "other_error",
+)
+
+MIN_MEANINGFUL_EXTRACT_CHARS = 25
 
 _SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg"})
 _BLOCK_TAGS = frozenset(
@@ -59,6 +77,25 @@ _HIDDEN_STYLE_RE = re.compile(
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff\u2060]+")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _TAG_LOOKALIKE_RE = re.compile(r"<[a-zA-Z!/][^>]*>")
+_JS_WALL_RE = re.compile(
+    r"(?:please\s+enable\s+javascript|enable\s+cookies|checking\s+your\s+browser|"
+    r"just\s+a\s+moment|verify\s+you\s+are\s+human|cloudflare|"
+    r"you\s+need\s+to\s+enable\s+javascript\s+to\s+run\s+this\s+app)",
+    re.IGNORECASE,
+)
+_SPA_SHELL_HTML_RE = re.compile(
+    r"(?:<script\b|<noscript\b|id\s*=\s*['\"](?:root|app|__next)['\"])",
+    re.IGNORECASE,
+)
+_SUPPORTED_APP_TYPES = frozenset(
+    {
+        "application/xhtml+xml",
+        "application/xml",
+        "application/json",
+        "application/rss+xml",
+        "application/atom+xml",
+    }
+)
 
 _EXCERPT_KEYWORDS_RE = re.compile(
     r"(?:\bfree\b|\bfee\b|\bfees\b|\bcost\b|\bprice\b|\bpricing\b|\btuition\b"
@@ -68,6 +105,25 @@ _EXCERPT_KEYWORDS_RE = re.compile(
     r"|\bgratis\b|\bsin costo\b|₹|€|£|\$|\bINR\b|\bUSD\b|\bEUR\b|\bRs\.?\b)",
     re.IGNORECASE,
 )
+
+
+def is_supported_content_type(content_type: str | None) -> bool:
+    """Return True iff Content-Type header represents text/HTML/markup (never binary/PDF/media)."""
+    if not content_type or not content_type.strip():
+        return True
+    mime = content_type.split(";", 1)[0].strip().lower()
+    if not mime:
+        return True
+    if mime.startswith("text/"):
+        return True
+    return mime in _SUPPORTED_APP_TYPES
+
+
+def _classify_unsafe_url_reason(exc: UnsafeUrlError) -> str:
+    msg = str(exc).lower()
+    if "tos-excluded" in msg or "blocked_by_tos" in msg:
+        return "blocked_by_tos"
+    return "ssrf_rejected"
 
 
 def _is_hidden_tag(tag: str, attrs: list[tuple[str, str | None]]) -> bool:
@@ -104,6 +160,7 @@ class _SafeReadableHtmlParser(HTMLParser):
             self._chunks.append("\n")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
         lower = tag.lower()
         if not self._skip_stack and lower in _BLOCK_TAGS:
             self._chunks.append("\n")
@@ -145,7 +202,6 @@ def extract_readable_text(raw: str | bytes, *, content_type: str = "text/html") 
         parser.feed(text)
         parser.close()
         readable = parser.get_clean_text()
-        # Strip any leftover HTML comments inside text nodes or malformed tags.
         readable = _HTML_COMMENT_RE.sub(" ", readable)
         return re.sub(r"[ \t]+\n", "\n", readable).strip()
 
@@ -189,7 +245,6 @@ def extract_pricing_excerpts(
             break
         encoded = snippet.encode("utf-8")
         if len(encoded) > remaining:
-            # Trim conservatively by char until UTF-8 byte budget fits.
             trimmed = snippet
             while trimmed and len(trimmed.encode("utf-8")) > remaining:
                 trimmed = trimmed[:-1]
@@ -206,9 +261,10 @@ def extract_pricing_excerpts(
 
 @dataclass(frozen=True)
 class ExtractResult:
-    """Transient extraction result + compact Firestore-safe metadata."""
+    """Transient extraction result + compact Firestore-safe metadata and coded reason."""
 
     ok: bool
+    reason_code: str
     extractor: Literal["own_fetcher", "firecrawl"]
     clean_text: str
     content_hash: str
@@ -217,6 +273,7 @@ class ExtractResult:
     http_status: int | None = None
     error: str | None = None
     used_firecrawl: bool = False
+    expected_skip: bool = True
 
 
 def extract_candidate_page(
@@ -227,39 +284,40 @@ def extract_candidate_page(
     firecrawl_api_key: str | None = None,
     firecrawl_budget_remaining: int = 0,
 ) -> ExtractResult:
-    """Safely fetch and extract readable text from an untrusted URL.
-
-    Uses our SSRF-guarded, robots.txt-respecting own fetcher (2 MB cap) by default.
-    Firecrawl is invoked only when FIRECRAWL_ENABLED=true AND budget allows, and still
-    after validate_public_url + check_robots_allowed pass locally.
-    """
+    """Safely fetch and extract readable text with structured skip/error reason codes."""
+    empty_hash = hashlib.sha256(b"").hexdigest()
     try:
         validated_url, _ = validate_public_url(url)
     except UnsafeUrlError as exc:
+        reason = _classify_unsafe_url_reason(exc)
         return ExtractResult(
             ok=False,
+            reason_code=reason,
             extractor="own_fetcher",
             clean_text="",
-            content_hash=hashlib.sha256(b"").hexdigest(),
+            content_hash=empty_hash,
             size_bytes=0,
             excerpts=[],
-            error=f"unsafe_url:{type(exc).__name__}",
+            error=reason,
         )
 
     if not check_robots_allowed(validated_url, transport=transport):
         return ExtractResult(
             ok=False,
+            reason_code="blocked_by_robots",
             extractor="own_fetcher",
             clean_text="",
-            content_hash=hashlib.sha256(b"").hexdigest(),
+            content_hash=empty_hash,
             size_bytes=0,
             excerpts=[],
-            error="robots_disallowed",
+            error="blocked_by_robots",
         )
 
     clean_text = ""
+    raw_body_text = ""
     http_status: int | None = None
-    fetch_error: str | None = None
+    fetch_reason: str | None = None
+    content_type = "text/html"
     try:
         resp = safe_fetch(
             validated_url,
@@ -269,24 +327,45 @@ def extract_candidate_page(
             transport=transport,
         )
         http_status = resp.status
-        if 200 <= resp.status < 300:
-            ct = resp.headers.get("content-type", "text/html")
-            clean_text = extract_readable_text(resp.body, content_type=ct)
+        content_type = resp.headers.get("content-type", "text/html")
+        if 400 <= resp.status < 500:
+            fetch_reason = "http_4xx"
+        elif resp.status >= 500 or resp.status < 200 or resp.status >= 300:
+            fetch_reason = "http_5xx"
+        elif not is_supported_content_type(content_type):
+            fetch_reason = "unsupported_content_type"
         else:
-            fetch_error = f"http_{resp.status}"
-    except Exception as exc:
-        fetch_error = type(exc).__name__
+            raw_body_text = resp.body.decode("utf-8", errors="replace")
+            clean_text = extract_readable_text(raw_body_text, content_type=content_type)
+            if len(clean_text.strip()) < 160 and (
+                _JS_WALL_RE.search(clean_text)
+                or (
+                    len(clean_text.strip()) < 80
+                    and _SPA_SHELL_HTML_RE.search(raw_body_text[:16384]) is not None
+                )
+            ):
+                fetch_reason = "js_required_suspected"
+            elif len(clean_text.strip()) < MIN_MEANINGFUL_EXTRACT_CHARS:
+                fetch_reason = "too_short"
+    except ResponseTooLargeError:
+        fetch_reason = "too_large"
+    except UnsafeUrlError as exc:
+        fetch_reason = _classify_unsafe_url_reason(exc)
+    except TimeoutError:
+        fetch_reason = "timeout"
+    except Exception:
+        fetch_reason = "other_error"
 
-    # Optional Firecrawl fallback only if explicitly enabled and own fetcher failed or was JS-empty.
+    # Optional Firecrawl fallback ONLY when FIRECRAWL_ENABLED=true
     used_firecrawl = False
     extractor_used: Literal["own_fetcher", "firecrawl"] = "own_fetcher"
-    if (
-        (not clean_text or len(clean_text.strip()) < 160 or fetch_error is not None)
+    can_try_firecrawl = (
+        fetch_reason in {"js_required_suspected", "too_short", "http_4xx", "other_error"}
         and config.firecrawl_enabled
-        and firecrawl_api_key
-        and firecrawl_api_key.strip()
+        and bool(firecrawl_api_key and firecrawl_api_key.strip())
         and firecrawl_budget_remaining > 0
-    ):
+    )
+    if can_try_firecrawl and firecrawl_api_key is not None:
         try:
             payload = json.dumps({"url": validated_url, "formats": ["markdown"]}).encode("utf-8")
             fc_resp = safe_fetch(
@@ -304,26 +383,29 @@ def extract_candidate_page(
             if 200 <= fc_resp.status < 300:
                 fc_json = json.loads(fc_resp.body.decode("utf-8", errors="replace"))
                 md = str((fc_json.get("data") or {}).get("markdown") or "")
-                if md.strip():
-                    clean_text = extract_readable_text(md, content_type="text/markdown")
+                fc_clean = extract_readable_text(md, content_type="text/markdown")
+                if len(fc_clean.strip()) >= MIN_MEANINGFUL_EXTRACT_CHARS and not _JS_WALL_RE.search(
+                    fc_clean
+                ):
+                    clean_text = fc_clean
                     extractor_used = "firecrawl"
                     used_firecrawl = True
                     http_status = fc_resp.status
-                    fetch_error = None
-        except Exception as exc:
-            if fetch_error is None:
-                fetch_error = f"firecrawl_{type(exc).__name__}"
+                    fetch_reason = None
+        except Exception:
+            used_firecrawl = False
 
-    if not clean_text and fetch_error:
+    if fetch_reason is not None:
         return ExtractResult(
             ok=False,
+            reason_code=fetch_reason,
             extractor=extractor_used,
             clean_text="",
-            content_hash=hashlib.sha256(b"").hexdigest(),
-            size_bytes=0,
+            content_hash=empty_hash,
+            size_bytes=len(clean_text.encode("utf-8")) if clean_text else 0,
             excerpts=[],
             http_status=http_status,
-            error=fetch_error,
+            error=fetch_reason,
             used_firecrawl=used_firecrawl,
         )
 
@@ -335,6 +417,7 @@ def extract_candidate_page(
     )
     return ExtractResult(
         ok=True,
+        reason_code="ok",
         extractor=extractor_used,
         clean_text=capped_text,
         content_hash=content_hash,

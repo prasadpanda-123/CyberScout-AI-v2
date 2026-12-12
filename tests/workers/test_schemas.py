@@ -127,7 +127,8 @@ def test_all_generated_models_instantiate() -> None:
             "startedAt": "2026-11-29T00:00:00Z",
             "stages": {},
             "status": "running",
-            "schemaVersion": 2,
+            "discoveryDomains": ["ctftime.org"],
+            "schemaVersion": 3,
         }
     )
     source = SourceConfig.model_validate(

@@ -16,8 +16,12 @@ export interface PipelineRun {
     [k: string]: {
       processed: number;
       succeeded: number;
+      skipped?: number;
       failed: number;
       durationMs: number;
+      reasonCodes?: {
+        [k: string]: number;
+      };
       errors?: string[];
     };
   };
@@ -43,5 +47,6 @@ export interface PipelineRun {
     aiFallbacks?: number;
     firecrawlPages?: number;
   } | null;
+  discoveryDomains?: string[];
   schemaVersion: number;
 }

@@ -1,0 +1,51 @@
+{
+  "description": "Recorded offline Tavily query comparison fixture: old broad queries vs refined filtered queries.",
+  "old_queries": {
+    "queries": [
+      "free cybersecurity CTF competition 2026 OR 2027 registration open",
+      "cybersecurity internship fellowship scholarship free application 2026 OR 2027",
+      "bug bounty program cybersecurity workshop training free admission"
+    ],
+    "results": [
+      {"url": "https://ctftime.org/event/26101", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://secnews.example.com/blog/top-10-ctf-tips-2026", "kind": "news_blog", "extract_outcome": "ok"},
+      {"url": "https://medium.com/@author/my-first-bug-bounty-writeup", "kind": "news_blog", "extract_outcome": "blocked_by_robots"},
+      {"url": "https://cloudflare-gated.example.com/events", "kind": "opportunity", "extract_outcome": "js_required_suspected"},
+      {"url": "https://magazine.example.org/news/2026-internship-trends", "kind": "news_blog", "extract_outcome": "ok"},
+      {"url": "https://hackerone.com/directory/programs", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://press.example.org/press/cyber-summit-recap", "kind": "news_blog", "extract_outcome": "http_4xx"},
+      {"url": "https://www.linkedin.com/jobs/view/9911", "kind": "other_non_opportunity", "extract_outcome": "blocked_by_tos"},
+      {"url": "https://substack.com/p/weekly-bounty-roundup", "kind": "news_blog", "extract_outcome": "blocked_by_robots"},
+      {"url": "https://fellowship.example.org/2026/apply", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://blog.vendor.example.net/blog/why-training-matters", "kind": "news_blog", "extract_outcome": "ok"},
+      {"url": "https://slowportal.example.org/workshop", "kind": "opportunity", "extract_outcome": "timeout"},
+      {"url": "https://newsdigest.example.org/news/cert-vouchers-rumor", "kind": "news_blog", "extract_outcome": "too_short"},
+      {"url": "https://forum.example.org/opinions/free-labs", "kind": "news_blog", "extract_outcome": "ok"},
+      {"url": "https://devpost.com/hackathons/cyber-2026", "kind": "other_non_opportunity", "extract_outcome": "ok"}
+    ]
+  },
+  "refined_queries": {
+    "queries": [
+      "cybersecurity CTF competition registration free entry 2026",
+      "public bug bounty vulnerability reward program free join",
+      "free cybersecurity training scholarship fellowship certification apply"
+    ],
+    "results": [
+      {"url": "https://ctftime.org/event/26101", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://ctftime.org/event/26102", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://devpost.com/hackathons/defcon-open-ctf", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://mlh.io/seasons/2026/events", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://ctftime.org/event/26109", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://hackerone.com/public-example", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://bugcrowd.com/engagements/open-scope", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://intigriti.com/programs/example/detail", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://yeswehack.com/programs/open-example", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://bughunters.google/about/rules/5745167867576320/google-and-alphabet-vulnerability-reward-program-vrp-rules", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://sans.org/scholarship-academy/apply", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://isc2.org/landing/1mcc", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://academy.example.edu/fellowship-2026", "kind": "opportunity", "extract_outcome": "ok"},
+      {"url": "https://cybernews.example.org/blog/training-announcements", "kind": "news_blog", "extract_outcome": "ok"},
+      {"url": "https://community.example.edu/news/lab-opening", "kind": "news_blog", "extract_outcome": "http_4xx"}
+    ]
+  }
+}

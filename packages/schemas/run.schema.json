@@ -29,8 +29,14 @@
         "properties": {
           "processed": { "type": "integer", "minimum": 0 },
           "succeeded": { "type": "integer", "minimum": 0 },
+          "skipped": { "type": "integer", "minimum": 0, "default": 0 },
           "failed": { "type": "integer", "minimum": 0 },
           "durationMs": { "type": "integer", "minimum": 0 },
+          "reasonCodes": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 },
+            "default": {}
+          },
           "errors": {
             "type": "array",
             "items": { "type": "string" }
@@ -77,10 +83,15 @@
         "firecrawlPages": { "type": "integer", "minimum": 0, "default": 0 }
       }
     },
+    "discoveryDomains": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": []
+    },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 2,
-      "default": 2
+      "minimum": 3,
+      "default": 3
     }
   }
 }

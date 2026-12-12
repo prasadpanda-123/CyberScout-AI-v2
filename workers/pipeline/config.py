@@ -6,11 +6,57 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-DEFAULT_TAVILY_QUERIES: tuple[str, ...] = (
-    "free cybersecurity CTF competition 2026 OR 2027 registration open",
-    "cybersecurity internship fellowship scholarship free application 2026 OR 2027",
-    "bug bounty program cybersecurity workshop training free admission",
+DEFAULT_TAVILY_EXCLUDE_DOMAINS: tuple[str, ...] = (
+    "linkedin.com",
+    "lnkd.in",
+    "medium.com",
+    "substack.com",
+    "reddit.com",
+    "x.com",
+    "twitter.com",
+    "facebook.com",
+    "instagram.com",
+    "youtube.com",
+    "quora.com",
+    "pinterest.com",
 )
+
+
+@dataclass(frozen=True)
+class TavilyQuerySpec:
+    """Bounded Tavily query with domain allow/deny filters targeting official cyber sources."""
+
+    query: str
+    include_domains: tuple[str, ...] = ()
+    exclude_domains: tuple[str, ...] = ()
+
+
+DEFAULT_TAVILY_QUERY_SPECS: tuple[TavilyQuerySpec, ...] = (
+    TavilyQuerySpec(
+        query="cybersecurity CTF competition registration free entry 2026",
+        include_domains=("ctftime.org", "devpost.com", "mlh.io"),
+        exclude_domains=DEFAULT_TAVILY_EXCLUDE_DOMAINS,
+    ),
+    TavilyQuerySpec(
+        query="public bug bounty vulnerability reward program free join",
+        include_domains=(
+            "hackerone.com",
+            "bugcrowd.com",
+            "intigriti.com",
+            "yeswehack.com",
+            "immunefi.com",
+            "bughunters.google",
+        ),
+        exclude_domains=DEFAULT_TAVILY_EXCLUDE_DOMAINS,
+    ),
+    TavilyQuerySpec(
+        query="free cybersecurity training scholarship fellowship certification apply",
+        include_domains=(),
+        exclude_domains=DEFAULT_TAVILY_EXCLUDE_DOMAINS,
+    ),
+)
+
+DEFAULT_TAVILY_QUERIES: tuple[str, ...] = tuple(spec.query for spec in DEFAULT_TAVILY_QUERY_SPECS)
 
 
 def _parse_bool(raw: str | None, default: bool) -> bool:
@@ -62,13 +108,17 @@ class AiPipelineConfig:
     tavily_max_credits_per_run: int = 5
     tavily_max_results_per_query: int = 5
     tavily_queries: tuple[str, ...] = DEFAULT_TAVILY_QUERIES
+    tavily_query_specs: tuple[TavilyQuerySpec, ...] = DEFAULT_TAVILY_QUERY_SPECS
 
-    # Extraction & excerpt storage (own fetcher default; Firecrawl disabled by default)
+    # Extraction, excerpt storage & per-domain backoff
     firecrawl_enabled: bool = False
     firecrawl_api_url: str = "https://api.firecrawl.dev/v1/scrape"
     firecrawl_max_pages_per_run: int = 5
     extract_max_excerpt_bytes: int = 2048
     extract_max_text_chars: int = 16000
+    domain_backoff_min_attempts: int = 3
+    domain_backoff_base_days: int = 2
+    domain_backoff_max_days: int = 30
 
     # LLM Classification (Groq primary, Gemini fallback)
     ai_max_classifications_per_run: int = 25
@@ -126,6 +176,15 @@ def load_ai_pipeline_config(env: Mapping[str, str] | None = None) -> AiPipelineC
         ),
         extract_max_text_chars=_parse_int(
             source.get("EXTRACT_MAX_TEXT_CHARS"), 16000, minimum=1000, maximum=50000
+        ),
+        domain_backoff_min_attempts=_parse_int(
+            source.get("DOMAIN_BACKOFF_MIN_ATTEMPTS"), 3, minimum=1, maximum=10
+        ),
+        domain_backoff_base_days=_parse_int(
+            source.get("DOMAIN_BACKOFF_BASE_DAYS"), 2, minimum=1, maximum=14
+        ),
+        domain_backoff_max_days=_parse_int(
+            source.get("DOMAIN_BACKOFF_MAX_DAYS"), 30, minimum=1, maximum=90
         ),
         ai_max_classifications_per_run=_parse_int(
             source.get("AI_MAX_CLASSIFICATIONS_PER_RUN"), 25, minimum=0, maximum=100

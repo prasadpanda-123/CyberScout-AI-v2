@@ -1,4 +1,4 @@
-"""Batch Firestore migration: upgrade opportunities/candidates (v1/v2 -> v3) & runs (v1 -> v2).
+"""Batch Firestore migration: upgrade opportunities/candidates (v1/v2 -> v3) & runs (v1/v2 -> v3).
 
 Defaults to --dry-run (counts only, zero writes). Never deletes any document.
 Usage:
@@ -26,7 +26,7 @@ def run_migration(
     max_reads: int = 6000,
     max_writes: int = 2500,
 ) -> dict[str, Any]:
-    """Migrate opportunities/candidates to v3 and runs to v2 within Spark quota."""
+    """Migrate opportunities, candidates, and runs to current schema versions within Spark quota."""
     quota = QuotaSession(db, max_reads=max_reads, max_writes=max_writes)
     summary: dict[str, dict[str, int]] = {
         "opportunities": {
@@ -98,9 +98,7 @@ def run_migration(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Migrate opportunities/candidates to v3 and runs to v2."
-    )
+    parser = argparse.ArgumentParser(description="Migrate opportunities/candidates/runs to v3.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Print counts only (default).")
     mode.add_argument("--apply", action="store_true", help="Write migrated docs in batches.")
