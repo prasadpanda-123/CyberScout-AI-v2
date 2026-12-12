@@ -31,6 +31,16 @@ export interface Opportunity {
   priorityLabel: 'Critical' | 'High' | 'Medium' | 'Low';
   qualityStatus: 'approved' | 'quarantined' | 'demoted' | 'hidden';
   linkHealth: LinkHealth;
+  sourceId?: string | null;
+  lastReverifiedAt?: string | null;
+  demotionReason?: string | null;
+  reviewOverride?: {
+    decision: 'approved' | 'rejected';
+    reason: string;
+    byUid: string;
+    byRole: 'admin' | 'editor';
+    at: string;
+  } | null;
   rawRef?: {
     path: string;
     sha256: string;

@@ -47,6 +47,34 @@ class Quota(BaseModel):
     maxWrites: Annotated[int, Field(ge=1)]
 
 
+class Status1(StrEnum):
+    archived = 'archived'
+    skipped = 'skipped'
+    failed = 'failed'
+
+
+class RawArchive(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    status: Status1
+    path: str | None = None
+    sha256: Annotated[str | None, Field(pattern='^[a-f0-9]{64}$')] = None
+    compressedBytes: Annotated[int, Field(ge=0)]
+    errorCode: str | None = None
+
+
+class AiBudgets(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    tavilyQueries: Annotated[int | None, Field(ge=0)] = 0
+    tavilyCredits: Annotated[int | None, Field(ge=0)] = 0
+    aiClassifications: Annotated[int | None, Field(ge=0)] = 0
+    aiFallbacks: Annotated[int | None, Field(ge=0)] = 0
+    firecrawlPages: Annotated[int | None, Field(ge=0)] = 0
+
+
 class PipelineRun(BaseModel):
     """
     Pipeline execution telemetry document stored at runs/{id}.
@@ -62,4 +90,6 @@ class PipelineRun(BaseModel):
     stages: dict[str, Stages]
     status: Status
     quota: Quota | None = None
-    schemaVersion: Annotated[int, Field(ge=1)]
+    rawArchive: RawArchive | None = None
+    aiBudgets: AiBudgets | None = None
+    schemaVersion: Annotated[int, Field(ge=2)]

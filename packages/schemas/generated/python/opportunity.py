@@ -50,6 +50,27 @@ class QualityStatus(StrEnum):
     hidden = 'hidden'
 
 
+class Decision(StrEnum):
+    approved = 'approved'
+    rejected = 'rejected'
+
+
+class ByRole(StrEnum):
+    admin = 'admin'
+    editor = 'editor'
+
+
+class ReviewOverride(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    decision: Decision
+    reason: Annotated[str, Field(max_length=500, min_length=1)]
+    byUid: Annotated[str, Field(min_length=1)]
+    byRole: ByRole
+    at: AwareDatetime
+
+
 class RawRef(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -147,7 +168,11 @@ class Opportunity(BaseModel):
     priorityLabel: PriorityLabel
     qualityStatus: QualityStatus
     linkHealth: LinkHealth
+    sourceId: str | None = None
+    lastReverifiedAt: AwareDatetime | None = None
+    demotionReason: Annotated[str | None, Field(max_length=500)] = None
+    reviewOverride: ReviewOverride | None = None
     rawRef: RawRef | None = None
     createdAt: AwareDatetime | None = None
     lastSeenAt: AwareDatetime
-    schemaVersion: Annotated[int, Field(ge=2)]
+    schemaVersion: Annotated[int, Field(ge=3)]

@@ -1,4 +1,4 @@
-"""Pure, idempotent read-time and batch schema migrations (v1 -> v2) for P2 workers."""
+"""Pure, idempotent read-time and batch schema migrations (v1/v2 -> v3) for P2/P3 workers."""
 
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ from urllib.parse import urlparse
 
 from pydantic import ValidationError
 
-from packages.schemas.generated.python import Candidate, Opportunity
+from packages.schemas.generated.python import Candidate, Opportunity, PipelineRun
 
-CURRENT_OPPORTUNITY_SCHEMA_VERSION = 2
-CURRENT_CANDIDATE_SCHEMA_VERSION = 2
+CURRENT_OPPORTUNITY_SCHEMA_VERSION = 3
+CURRENT_CANDIDATE_SCHEMA_VERSION = 3
+CURRENT_RUN_SCHEMA_VERSION = 2
 
 _VALID_CATEGORIES = frozenset(
     {"ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"}
@@ -189,8 +190,10 @@ def migrate_opportunity(
         quarantine = True
         reasons.append("unknown_enum:verifiedFree.state")
     elif vf_state in {"verified_free", "verified"}:
+        # Legacy pre-v2 docs ('verified_free' or schemaVersion < 2) cannot survive without
+        # matching page_markdown verification; v2+ docs preserve structurally valid evidence.
         is_legacy_claim = vf_state == "verified_free" or (
-            isinstance(prev_version, int) and prev_version < CURRENT_OPPORTUNITY_SCHEMA_VERSION
+            isinstance(prev_version, int) and prev_version < 2
         )
         direct_reason = isinstance(vf_reason, str) and vf_reason in _DIRECT_REASONS
         valid_evidence = (
@@ -212,9 +215,7 @@ def migrate_opportunity(
             if vf_state == "verified_free":
                 reasons.append("upgraded_verified_with_evidence")
         else:
-            reason = (
-                "migrated_legacy_claim" if is_legacy_claim else "missing_verified_evidence"
-            )
+            reason = "migrated_legacy_claim" if is_legacy_claim else "missing_verified_evidence"
             new_vf = {
                 "state": "unverified",
                 "evidence": [],
@@ -275,9 +276,7 @@ def migrate_opportunity(
         ev_conf = 0.0
     score_breakdown = {
         "topicMatch": min(30.0, max(0.0, float(sb_map.get("topicMatch") or 0.0))),
-        "providerReputation": min(
-            25.0, max(0.0, float(sb_map.get("providerReputation") or 0.0))
-        ),
+        "providerReputation": min(25.0, max(0.0, float(sb_map.get("providerReputation") or 0.0))),
         "deadlineUrgency": min(20.0, max(0.0, float(sb_map.get("deadlineUrgency") or 0.0))),
         "quality": min(15.0, max(0.0, float(sb_map.get("quality") or 0.0))),
         "evidenceConfidence": min(10.0, max(0.0, ev_conf)),
@@ -318,6 +317,10 @@ def migrate_opportunity(
         "qualityStatus": quality,
         "linkHealth": link_health,
         "rawRef": raw.get("rawRef"),
+        "sourceId": raw.get("sourceId"),
+        "lastReverifiedAt": raw.get("lastReverifiedAt"),
+        "demotionReason": raw.get("demotionReason"),
+        "reviewOverride": raw.get("reviewOverride"),
         "lastSeenAt": raw.get("lastSeenAt") or now_iso,
         "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
     }
@@ -334,6 +337,9 @@ def migrate_opportunity(
             "url": "https://invalid.local/quarantined",
             "deadline": None,
             "rawRef": None,
+            "lastReverifiedAt": None,
+            "demotionReason": "invalid_legacy_doc",
+            "reviewOverride": None,
             "published": False,
             "qualityStatus": "quarantined",
             "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
@@ -441,7 +447,11 @@ def migrate_candidate(
         "sourceId": str(raw.get("sourceId") or "unknown"),
         "state": state,
         "markdownHash": raw.get("markdownHash"),
+        "extractMeta": raw.get("extractMeta"),
+        "rawRef": raw.get("rawRef"),
         "classification": new_cls,
+        "classificationSafety": raw.get("classificationSafety"),
+        "review": raw.get("review"),
         "verification": new_ver,
         "retries": max(0, int(raw.get("retries") or 0)),
         "lastError": (reasons[0] if quarantine and reasons else raw.get("lastError")),
@@ -461,7 +471,11 @@ def migrate_candidate(
             "url": "https://invalid.local/quarantined",
             "state": "QUARANTINED",
             "markdownHash": None,
+            "extractMeta": None,
+            "rawRef": None,
             "classification": None,
+            "classificationSafety": None,
+            "review": None,
             "verification": None,
             "lastError": "invalid_legacy_candidate",
             "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
@@ -479,4 +493,57 @@ def migrate_candidate(
         changed=changed,
         quarantined=quarantine,
         reasons=tuple(reasons),
+    )
+
+
+def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> MigrationResult:
+    """Migrate a Firestore runs/{id} doc safely to schemaVersion=2 (never raises)."""
+    now_iso = _utc_now_iso(now)
+    raw = dict(doc)
+    prev_version = raw.get("schemaVersion")
+    reasons: list[str] = []
+
+    raw_status = str(raw.get("status") or "failed")
+    if raw_status == "partial":
+        raw_status = "completed_with_errors"
+        reasons.append("migrated_partial_status")
+    elif raw_status not in {"running", "completed", "completed_with_errors", "failed"}:
+        raw_status = "failed"
+        reasons.append("unknown_enum:run.status")
+
+    candidate_run: dict[str, Any] = {
+        "id": str(raw.get("id") or "migrated-run"),
+        "trigger": raw.get("trigger")
+        if raw.get("trigger") in {"cron", "manual", "reverify"}
+        else "manual",
+        "startedAt": raw.get("startedAt") or now_iso,
+        "finishedAt": raw.get("finishedAt"),
+        "stages": dict(raw.get("stages") or {}),
+        "status": raw_status,
+        "quota": raw.get("quota"),
+        "rawArchive": raw.get("rawArchive"),
+        "aiBudgets": raw.get("aiBudgets"),
+        "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
+    }
+    try:
+        validated = PipelineRun.model_validate(candidate_run).model_dump(mode="json")
+    except ValidationError:
+        reasons.append("invalid_legacy_run")
+        fallback_run = {
+            "id": str(raw.get("id") or "migrated-run"),
+            "trigger": "manual",
+            "startedAt": now_iso,
+            "finishedAt": now_iso,
+            "stages": {},
+            "status": "failed",
+            "quota": None,
+            "rawArchive": None,
+            "aiBudgets": None,
+            "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
+        }
+        validated = PipelineRun.model_validate(fallback_run).model_dump(mode="json")
+
+    changed = prev_version != CURRENT_RUN_SCHEMA_VERSION or validated != dict(raw) or bool(reasons)
+    return MigrationResult(
+        doc=validated, changed=changed, quarantined=False, reasons=tuple(reasons)
     )

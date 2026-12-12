@@ -65,10 +65,11 @@ jobs:
           python scripts/sync_api_origin.py --check
           python scripts/validate_render_blueprint.py
 
-      - name: Python lint and typecheck
+      - name: Python lint, typecheck, and verification golden-set gate
         run: |
           ruff check .
           mypy
+          python -m workers.pipeline.golden_gate
 
       - name: Web lint, typecheck, unit tests, build, and bundle budget
         run: |

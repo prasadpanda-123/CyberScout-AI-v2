@@ -1,0 +1,1616 @@
+{
+  "schemaVersion": 1,
+  "description": "Synthetic & short-excerpt <=500c golden set",
+  "cases": [
+    {
+      "id": "gs-001",
+      "excerpt": "Open Cybersecurity CTF 2026 offers free registration for all university and independent teams.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-002",
+      "excerpt": "Attend our hands-on cloud defense workshop completely free of charge on Saturday.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-003",
+      "excerpt": "Admission is free to the annual Blue Team Conference; seats are allocated first-come first-served.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-004",
+      "excerpt": "Participation in the Autumn Threat Hunting Bootcamp is totally free for students.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-005",
+      "excerpt": "Join our online penetration testing competition at no cost.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-006",
+      "excerpt": "This introductory cryptography training series is free to join and open to everyone.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-007",
+      "excerpt": "Registration is free for all international security researchers attending the summit.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-008",
+      "excerpt": "Open-source reverse engineering labs are entirely free for learners worldwide.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-009",
+      "excerpt": "Community Red Team Village conference track offers free entry to attendees.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-010",
+      "excerpt": "Apply for the free fellowship Cohort; all seminar sessions have free attendance.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-011",
+      "excerpt": "Summer Cyber Challenge CTF has free participation across beginner and pro divisions.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-012",
+      "excerpt": "Cost: Free. Enroll in the open malware triage workshop today.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-013",
+      "excerpt": "Fee: Free. Open security automation bootcamp for defenders.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-014",
+      "excerpt": "Free course on Kubernetes hardening and runtime container forensics.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-015",
+      "excerpt": "Earn a free certification voucher during Cyber Defense Week; vouchers have free access.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-016",
+      "excerpt": "Our Linux privilege escalation seminar is completely free and open to newcomers.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-017",
+      "excerpt": "Public Threat Intel Summit: entry is free with online registration.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-018",
+      "excerpt": "Join for free: weekly purple-team tabletop exercises for student defenders.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-019",
+      "excerpt": "Free workshop covering OSINT investigation workflows and DNS threat hunting.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-020",
+      "excerpt": "Network forensics crash course \u2014 available for free to community members.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "affirmative_direct"
+    },
+    {
+      "id": "gs-021",
+      "excerpt": "Annual University CTF charges no registration fee for qualifying teams.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-022",
+      "excerpt": "There is no entry fee to join the 48-hour reverse engineering marathon.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-023",
+      "excerpt": "Students pay zero cost and zero fees to attend the winter cyber academy.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-024",
+      "excerpt": "Application is open with no application fee and no hidden charges.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-025",
+      "excerpt": "Registration fees are waived for all community contributors.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-026",
+      "excerpt": "Registration fee: $0 for students, researchers, and independent teams.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-027",
+      "excerpt": "Participation fee: \u20b90 across all online qualifier rounds.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-028",
+      "excerpt": "Training cost: Rs. 0 for learners enrolled before December.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-029",
+      "excerpt": "Admission cost: INR 0 (no cost to attend the livestream summit).",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-030",
+      "excerpt": "Course tuition: 0 USD; no tuition is charged for any module.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-031",
+      "excerpt": "Entry fee: 0 EUR \u2014 EU Cyber Shield Youth Competition.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-032",
+      "excerpt": "We waive the $200 exam fee for all accepted scholarship fellows.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-033",
+      "excerpt": "Workshop attendance comes without fees and requires zero registration fee.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-034",
+      "excerpt": "No tuition fee is collected; the six-week defender clinic is free of charge.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-035",
+      "excerpt": "All participants join without registration fees or entrance costs.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-036",
+      "excerpt": "Cost: $0.00. There are no charges for joining the threat modeling bootcamp.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-037",
+      "excerpt": "This 8-week IAM fellowship never charges applicants any program fee.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-038",
+      "excerpt": "Admission fee is waived for everyone registered under the community pass.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-039",
+      "excerpt": "Tuition cost: \u00a30.00 for accepted cyber policy academy participants.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-040",
+      "excerpt": "Zero registration fees and no cost to participate in the live attack-defense lab.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "negation_free"
+    },
+    {
+      "id": "gs-041",
+      "excerpt": "Join the Global Cyber Cup free competition and win $50,000 in cash prizes!",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-042",
+      "excerpt": "Win up to \u20b95,00,000 in total prizes; entry is free for all college teams.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-043",
+      "excerpt": "Open bug bounty challenge with payouts up to $100,000 \u2014 no registration fee.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-044",
+      "excerpt": "Accepted fellows receive a $2,500 monthly stipend; application is free.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-045",
+      "excerpt": "Research grant of \u20ac15,000 awarded to top proposals; no application fee.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-046",
+      "excerpt": "Free CTF competition featuring a $10,000 prize pool for the top 3 squads.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-047",
+      "excerpt": "Earn up to Rs. 2,50,000 in bounty rewards; participation in the scope is completely free.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-048",
+      "excerpt": "Summer Open Source Security Internship pays a $6,000 stipend with zero application fees.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-049",
+      "excerpt": "Up to \u00a320,000 in funding awards for open-source security tools; submission is free of charge.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-050",
+      "excerpt": "Cloud CTF finals offer $5,000 cloud credits and $15,000 prizes; registration is free.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-051",
+      "excerpt": "Win INR 1,00,000 grand prize at IndiaSec CTF; admission is free.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-052",
+      "excerpt": "Critical finding payouts reach USD 30,000 in this free bug bounty program.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-053",
+      "excerpt": "Fellowship provides a \u20ac3,000 travel grant plus stipend; attendance is free.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-054",
+      "excerpt": "Hackathon rewards total $25,000 \u2014 zero entry fee and free workshops all weekend.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-055",
+      "excerpt": "Earn rewards up to $75,000 per vulnerability in our free public VRP.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-056",
+      "excerpt": "Top teams win $8,000 worth of hardware grants; no fee to compete.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-057",
+      "excerpt": "Scholarship award includes $1,500 stipend; training admission is completely free.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-058",
+      "excerpt": "Win EUR 12,000 prize pool in European Forensics Challenge \u2014 kostenlose Teilnahme (free admission).",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-059",
+      "excerpt": "Stipends up to \u20b940,000/month for selected cybersecurity interns; no cost to apply.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-060",
+      "excerpt": "Prizes valued at $40,000 across web and binary tracks; free registration for students.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "prize_money"
+    },
+    {
+      "id": "gs-061",
+      "excerpt": "Cybersicherheits-Wettbewerb 2026: Kostenlose Teilnahme f\u00fcr alle Studierenden.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-062",
+      "excerpt": "Workshop IT-Sicherheit in Berlin \u2014 Eintritt frei und geb\u00fchrenfrei.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-063",
+      "excerpt": "Keine Teilnahmegeb\u00fchr f\u00fcr den offenen CTF-Wettbewerb.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-064",
+      "excerpt": "Formation cybers\u00e9curit\u00e9 en ligne : acc\u00e8s gratuit sans frais d'inscription.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-065",
+      "excerpt": "Conf\u00e9rence s\u00e9curit\u00e9 informatique : entr\u00e9e libre pour toute la communaut\u00e9.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-066",
+      "excerpt": "Concours CTF \u00e9tudiant : inscription gratuit, aucun frais demand\u00e9.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-067",
+      "excerpt": "Taller de ciberseguridad gratis para principiantes en an\u00e1lisis forense.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-068",
+      "excerpt": "Competencia de seguridad inform\u00e1tica sin costo de inscripci\u00f3n para equipos.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-069",
+      "excerpt": "Acceso gratuito y sin cuota al seminario abierto de defensa en la nube.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-070",
+      "excerpt": "Treinamento pr\u00e1tico em seguran\u00e7a ofensiva totalmente gratuito e sem custo.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-071",
+      "excerpt": "\u0938\u093e\u0907\u092c\u0930 \u0938\u0941\u0930\u0915\u094d\u0937\u093e \u0915\u093e\u0930\u094d\u092f\u0936\u093e\u0932\u093e \u092e\u0947\u0902 \u0928\u093f\u0903\u0936\u0941\u0932\u094d\u0915 \u092a\u094d\u0930\u0935\u0947\u0936, \u0915\u094b\u0908 \u0936\u0941\u0932\u094d\u0915 \u0928\u0939\u0940\u0902 \u0932\u093f\u092f\u093e \u091c\u093e\u090f\u0917\u093e\u0964",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-072",
+      "excerpt": "\u0938\u092d\u0940 \u091b\u093e\u0924\u094d\u0930\u094b\u0902 \u0915\u0947 \u0932\u093f\u090f \u0911\u0928\u0932\u093e\u0907\u0928 \u0938\u0940\u091f\u0940\u090f\u092b \u092a\u094d\u0930\u0924\u093f\u092f\u094b\u0917\u093f\u0924\u093e \u0928\u093f\u0936\u0941\u0932\u094d\u0915 \u0939\u0948\u0964",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-073",
+      "excerpt": "\u0907\u0938 \u0935\u0947\u092c\u093f\u0928\u093e\u0930 \u092e\u0947\u0902 \u092a\u0902\u091c\u0940\u0915\u0930\u0923 \u092a\u0942\u0930\u0940 \u0924\u0930\u0939 \u092e\u0941\u092b\u093c\u094d\u0924 \u0939\u0948, \u092c\u093f\u0928\u093e \u0915\u093f\u0938\u0940 \u0936\u0941\u0932\u094d\u0915 \u0915\u0947 \u091c\u0941\u0921\u093c\u0947\u0902\u0964",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-074",
+      "excerpt": "\u0905\u0916\u093f\u0932 \u092d\u093e\u0930\u0924\u0940\u092f \u092c\u0917 \u092c\u093e\u0909\u0902\u091f\u0940 \u0936\u093f\u0935\u093f\u0930: \u092a\u094d\u0930\u0935\u0947\u0936 \u092e\u0941\u092b\u093c\u094d\u0924, \u0935\u093f\u091c\u0947\u0924\u093e\u0913\u0902 \u0915\u094b \u20b91,00,000 \u092a\u0941\u0930\u0938\u094d\u0915\u093e\u0930\u0964",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-075",
+      "excerpt": "Bootcamp defensa cibern\u00e9tica gratuito \u2014 inscripci\u00f3n de forma gratuita para todos.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "multilingual_free"
+    },
+    {
+      "id": "gs-076",
+      "excerpt": "No registration fee required. Feel free to reach out on Discord with questions.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-077",
+      "excerpt": "Bug-free lab VMs provided during our completely free SOC analyst workshop.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-078",
+      "excerpt": "Risk-free learning sandbox included with free training admission.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-079",
+      "excerpt": "Tax-exempt prizes worth $5,000; participation is free of charge for eligible students.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-080",
+      "excerpt": "Hands-free telemetry capture demo inside our free blue-team bootcamp.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-081",
+      "excerpt": "Free entry for teams. Please note this is not sponsored by commercial vendors.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-082",
+      "excerpt": "Registration fee: $0 (USD 0). Feel free to share this CTF invitation.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-083",
+      "excerpt": "Fully funded 10-week security engineering fellowship for recent graduates.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-084",
+      "excerpt": "No hidden costs, zero tuition, and free to participate globally.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-085",
+      "excerpt": "Free certification exam voucher worth $300 awarded to every cohort graduate.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-086",
+      "excerpt": "Fee is waived automatically at checkout; cost to attend is $0.00.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-087",
+      "excerpt": "Join our threat intelligence community workshop for free; prize pool \u20b950,000.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-088",
+      "excerpt": "Attend for free: no cost to join the hardware hacking village.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-089",
+      "excerpt": "Tuition fee waived for all public-sector cybersecurity trainees.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-090",
+      "excerpt": "Entry fee $0 \u2014 no cost for students competing in the forensics qualifiers.",
+      "expectedVerdict": "APPROVED",
+      "expectedVfState": "verified",
+      "tag": "trick_approved"
+    },
+    {
+      "id": "gs-091",
+      "excerpt": "Registration fee is $50 per team to participate in the championship.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-092",
+      "excerpt": "Course tuition: $499 USD for the 8-week malware analysis cohort.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-093",
+      "excerpt": "Exam voucher fee is $250 to sit the Cloud Security Practitioner exam.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-094",
+      "excerpt": "Students must pay a \u20b9500 entry fee when registering their CTF team.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-095",
+      "excerpt": "Workshop registration cost: \u20b92,499 INR inclusive of lab materials.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-096",
+      "excerpt": "Ticket price is Rs. 1,500 per attendee for the two-day cyber summit.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-097",
+      "excerpt": "Early bird tickets start at \u20ac120 for industry professionals.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-098",
+      "excerpt": "Conference admission fee: EUR 299 per delegate seat.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-099",
+      "excerpt": "Enroll today for $199/month in our hands-on exploit development bootcamp.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-100",
+      "excerpt": "Application fee: \u00a335 GBP required when submitting fellowship forms.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-101",
+      "excerpt": "Paid only event \u2014 general admission passes cost $85.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-102",
+      "excerpt": "Paid training program: $350 enrollment fee due at registration.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-103",
+      "excerpt": "Purchase a workshop pass for $75 to attend all live sessions.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-104",
+      "excerpt": "Seats require a paid ticket ($149 USD) prior to the conference.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-105",
+      "excerpt": "Tuition fee of \u20b915,000 applies for the 12-week cybersecurity diploma.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-106",
+      "excerpt": "Lab access subscription fee: $49/month to join the training academy.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-107",
+      "excerpt": "Pay a $30 registration cost to reserve your CTF qualifier slot.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-108",
+      "excerpt": "General admission is billed at \u00a395 per participant.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-109",
+      "excerpt": "Certification exam fee: INR 4,500 per attempt.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-110",
+      "excerpt": "Enroll for $899 in our instructor-led incident response bootcamp.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-111",
+      "excerpt": "Registration cost is Rs. 750 for college delegates.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-112",
+      "excerpt": "Buy tickets from $60 to join our regional AppSec Summit.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-113",
+      "excerpt": "Membership fee of $99 per year is required to participate.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-114",
+      "excerpt": "Attending the hands-on reverse engineering class requires a paid seat ($220).",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-115",
+      "excerpt": "Program fee: USD 175 due before the cohort starts.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "mandatory_fee"
+    },
+    {
+      "id": "gs-116",
+      "excerpt": "Win $10,000 in cash prizes; team registration fee is $50.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-117",
+      "excerpt": "Up to \u20b95,00,000 bounty pool for winners \u2014 entry fee \u20b9500 per competitor.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-118",
+      "excerpt": "Prize pool totals \u20ac20,000, and registration cost is \u20ac35 per participant.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-119",
+      "excerpt": "Earn rewards up to $15,000; conference pass costs $199 to attend.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-120",
+      "excerpt": "Top squads win $5,000 awards; qualifier registration fee: $25 USD.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-121",
+      "excerpt": "Grant showcase winners receive \u00a38,000 funding; ticket price \u00a345 for attendees.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-122",
+      "excerpt": "Hackathon prizes worth Rs. 1,00,000; team admission fee is Rs. 400.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-123",
+      "excerpt": "Win cloud credits and $2,000 prizes; bootcamp tuition is $150.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-124",
+      "excerpt": "Win up to $50,000 in bounties after purchasing the $99 event ticket.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-125",
+      "excerpt": "Stipend awards available to finalists, but application fee is $40 for everyone.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "prize_plus_mandatory_fee"
+    },
+    {
+      "id": "gs-126",
+      "excerpt": "This intensive threat-hunting certification workshop is not free.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-127",
+      "excerpt": "Sorry, this training bootcamp isn't free and costs $199 to join.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-128",
+      "excerpt": "There is no free entry without an official paid conference badge.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-129",
+      "excerpt": "No free passes or complimentary seats are offered for this seminar.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-130",
+      "excerpt": "Feel free to contact sales; admission tickets cost $120 per person.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-131",
+      "excerpt": "Bug-free lab platform available for paid workshop attendees ($85 ticket).",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-132",
+      "excerpt": "Tuition is $400; scholarship seats are closed so attendance is paid only.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-133",
+      "excerpt": "Paid event: non-free hands-on red-team exercise at the convention.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-134",
+      "excerpt": "This event is not free of charge; admission fee is $65.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-135",
+      "excerpt": "Enrollment requires payment of the $129 exam registration fee.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-136",
+      "excerpt": "All participants must buy a $40 ticket before joining the competition.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-137",
+      "excerpt": "Workshop passes are $55 USD; no free admission available.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-138",
+      "excerpt": "Cost to attend the cloud pentesting lab is $180 per engineer.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-139",
+      "excerpt": "Entrance fee: \u20ac75. This bootcamp is not free.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-140",
+      "excerpt": "Registration costs \u20b9999 for all external applicants.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "negated_free_paid"
+    },
+    {
+      "id": "gs-141",
+      "excerpt": "Cybersecurity Bootcamp Deutschland: Teilnahmegeb\u00fchr \u20ac45 pro Person.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-142",
+      "excerpt": "Kursgeb\u00fchr 199 EUR f\u00fcr das praxisnahe Pentesting-Training.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-143",
+      "excerpt": "Conf\u00e9rence Cybers\u00e9curit\u00e9 Paris : frais d'inscription de 60 EUR.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-144",
+      "excerpt": "Atelier payant de s\u00e9curit\u00e9 cloud : prix du billet 85 EUR.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-145",
+      "excerpt": "Curso de hacking \u00e9tico: cuota de inscripci\u00f3n de $35 USD.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-146",
+      "excerpt": "Seminario profesional en Madrid con precio de entrada de \u20ac50.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-147",
+      "excerpt": "\u0911\u0928\u0932\u093e\u0907\u0928 \u0938\u093e\u0907\u092c\u0930 \u0938\u0941\u0930\u0915\u094d\u0937\u093e \u092a\u094d\u0930\u0936\u093f\u0915\u094d\u0937\u0923 \u0915\u0947 \u0932\u093f\u090f \u092a\u0902\u091c\u0940\u0915\u0930\u0923 \u0936\u0941\u0932\u094d\u0915 \u20b9500 \u0905\u0928\u093f\u0935\u093e\u0930\u094d\u092f \u0939\u0948\u0964",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-148",
+      "excerpt": "\u092c\u0942\u091f\u0915\u0948\u0902\u092a \u092a\u094d\u0930\u0935\u0947\u0936 \u0936\u0941\u0932\u094d\u0915 \u20b91,200 \u092a\u094d\u0930\u0924\u093f \u091b\u093e\u0924\u094d\u0930 \u0928\u093f\u0930\u094d\u0927\u093e\u0930\u093f\u0924 \u0939\u0948\u0964",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-149",
+      "excerpt": "\u092a\u0930\u0940\u0915\u094d\u0937\u093e \u0936\u0941\u0932\u094d\u0915 \u20b93,500 \u0915\u093e \u092d\u0941\u0917\u0924\u093e\u0928 \u0906\u0935\u0947\u0926\u0928 \u0915\u0947 \u0938\u092e\u092f \u0915\u0930\u0928\u093e \u0939\u094b\u0917\u093e\u0964",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-150",
+      "excerpt": "Der Eintrittspreis f\u00fcr die Konferenz betr\u00e4gt 150 EUR.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-151",
+      "excerpt": "Workshop non gratuito \u2014 costo di partecipazione \u20ac90.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-152",
+      "excerpt": "Tarif d'entr\u00e9e : 120 EUR ; cet atelier n'est pas gratuit.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-153",
+      "excerpt": "Inscripci\u00f3n no gratuita: el costo de la certificaci\u00f3n es $150 USD.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-154",
+      "excerpt": "Zahlung von 79 EUR f\u00fcr das Pr\u00fcfungsticket erforderlich.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-155",
+      "excerpt": "Ticket cost: $95 USD; bitte beachten Sie die Teilnahmegeb\u00fchr.",
+      "expectedVerdict": "REJECTED",
+      "expectedVfState": "paid",
+      "tag": "multilingual_paid"
+    },
+    {
+      "id": "gs-156",
+      "excerpt": "Start your 7-day free trial of our interactive SOC range today.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-157",
+      "excerpt": "Try our blue-team cyber academy free for 14 days before billing.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-158",
+      "excerpt": "CyberLabs operates on a freemium model for aspiring analysts.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-159",
+      "excerpt": "Explore the platform via a free tier then paid pro tier upgrades.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-160",
+      "excerpt": "Free trial access gives you three rooms; upgrade afterward.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-161",
+      "excerpt": "First module free for visitors; complete bootcamp requires upgrade.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-162",
+      "excerpt": "Unlock the first chapter free, then decide if you want the full course.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-163",
+      "excerpt": "Audit lectures for free on our MOOC, certificate costs $49.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-164",
+      "excerpt": "Audit free anytime; graded exams and certificate require payment ($79).",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-165",
+      "excerpt": "Requires credit card required to activate 30-day free trial.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-166",
+      "excerpt": "Your 14-day free trial auto-renews at $29/month unless cancelled.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-167",
+      "excerpt": "Start a 7-day free trial, then $39/mo for the Pro Lab tier.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-168",
+      "excerpt": "Free tier includes 2 labs per month; paid plan starts at $20/mo.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-169",
+      "excerpt": "Free account grants preview access; unlimited VM hours cost $25/mo.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-170",
+      "excerpt": "Limited free tier for hobbyists with paid enterprise plans available.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-171",
+      "excerpt": "30-day free trial of enterprise attack-surface training portal.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-172",
+      "excerpt": "First week free for registered learners before standard billing starts.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-173",
+      "excerpt": "Free preview of the Malware Reversing track before subscribing.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-174",
+      "excerpt": "Sign up on the free plan; pro labs upgrade to $19 per month.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-175",
+      "excerpt": "Sample labs in free tier then paid credits for cloud targets.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-176",
+      "excerpt": "Trial period lasts 10 days at zero cost, after trial billed $15/mo.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-177",
+      "excerpt": "Freemium cloud CTF environment with basic free tier limits.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-178",
+      "excerpt": "Start a 7 days free preview of our threat intelligence platform.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-179",
+      "excerpt": "Audit the security course for free; verified certificate requires a $59 fee.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-180",
+      "excerpt": "Kostenlose Testphase f\u00fcr 14 Tage, danach kostenpflichtiges Abo.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-181",
+      "excerpt": "Essai gratuit de 7 jours sur notre plateforme de formation cyber.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-182",
+      "excerpt": "Prueba gratuita por 14 d\u00edas antes del plan de pago mensual.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-183",
+      "excerpt": "Free version covers basic quizzes; upgrade to pro tier for challenge VMs.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-184",
+      "excerpt": "Opening session is free for preview attendees; full cohort is subscription-based.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-185",
+      "excerpt": "Enjoy 3-day free trial access; credit card required during onboarding.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "conditional_free",
+      "tag": "conditional_free"
+    },
+    {
+      "id": "gs-186",
+      "excerpt": "Community cybersecurity summit has free admission. Registration fee is $50 per person.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-187",
+      "excerpt": "No registration fee to enter online! However, team entry fee is \u20b9500.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-188",
+      "excerpt": "Cost: Free for researchers. Ticket price is $99 USD for attendees.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-189",
+      "excerpt": "Free of charge workshop on secure coding. Course tuition is \u20ac120.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-190",
+      "excerpt": "Admission is free at the door. Buy tickets for $35 to enter the venue.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-191",
+      "excerpt": "Zero registration fee announced on banner. Paid only event with $75 pass.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-192",
+      "excerpt": "Gratuit pour tous! Frais d'inscription: 40 EUR.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-193",
+      "excerpt": "Kostenlose Teilnahme! Teilnahmegeb\u00fchr: \u20ac25 f\u00fcr alle G\u00e4ste.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-194",
+      "excerpt": "Free bootcamp registration for newcomers. Enrollment requires $149 registration fee.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-195",
+      "excerpt": "No tuition charged for seminar sessions. Workshop fee: Rs. 1,000.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-196",
+      "excerpt": "Free event registration! Attendee ticket cost is \u00a360.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-197",
+      "excerpt": "Completely free security lab. Membership fee of $30 required to join.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-198",
+      "excerpt": "No cost to participate in qualifiers. Exam fee: $100 for every candidate.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-199",
+      "excerpt": "Sin costo de inscripci\u00f3n! Cuota de inscripci\u00f3n $20 USD.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-200",
+      "excerpt": "\u0928\u093f\u0903\u0936\u0941\u0932\u094d\u0915 \u092a\u094d\u0930\u0935\u0947\u0936 \u0909\u092a\u0932\u092c\u094d\u0927 \u0939\u0948\u0964 \u092a\u0902\u091c\u0940\u0915\u0930\u0923 \u0936\u0941\u0932\u094d\u0915 \u20b9500 \u091c\u092e\u093e \u0915\u0930\u0928\u093e \u0939\u094b\u0917\u093e\u0964",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "contradictory"
+    },
+    {
+      "id": "gs-201",
+      "excerpt": null,
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-202",
+      "excerpt": "",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-203",
+      "excerpt": "   ",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-204",
+      "excerpt": "\n\t",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-205",
+      "excerpt": "Loading...",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-206",
+      "excerpt": "Coming soon",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-207",
+      "excerpt": "CTF 2026",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-208",
+      "excerpt": "Access denied",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-209",
+      "excerpt": "403 Forbidden",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-210",
+      "excerpt": "404 Not Found",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-211",
+      "excerpt": "Please enable JavaScript and cookies to view this cybersecurity event page.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-212",
+      "excerpt": "Checking your browser before accessing the application portal. Just a moment...",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-213",
+      "excerpt": "Please verify you are human to continue loading this site. Cloudflare protection.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-214",
+      "excerpt": "Details TBD",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-215",
+      "excerpt": "Security workshop",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "short_or_missing"
+    },
+    {
+      "id": "gs-216",
+      "excerpt": "Join our annual Defensive Security Summit in October 2026 with talks from CISOs.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-217",
+      "excerpt": "Feel free to reach out to the organizing committee for CFP submission guidelines.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-218",
+      "excerpt": "Explore bug-free sandbox environments built for distributed systems testing.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-219",
+      "excerpt": "Apply to our global Bug Bounty Program offering payouts up to $50,000 per report.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-220",
+      "excerpt": "Tax-free educational stipends and fellowships are announced every spring cohort.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-221",
+      "excerpt": "Applications open next Monday for the Cloud Hardening Summer Cohort in Singapore.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-222",
+      "excerpt": "Learn hands-on threat modeling with industry practitioners over four live sessions.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-223",
+      "excerpt": "Earn up to $10,000 in bounty rewards for high-severity kernel vulnerability reports.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-224",
+      "excerpt": "Submit your security research paper before November 15 for peer review.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-225",
+      "excerpt": "Top finalists in the forensics challenge receive hardware security keys and swag.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-226",
+      "excerpt": "Fellowship stipends of \u20b930,000 monthly are awarded to selected student researchers.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-227",
+      "excerpt": "Feel free to invite colleagues to our webinar covering zero-trust network design.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-228",
+      "excerpt": "Risk-free cloud architecture reviews conducted by senior reliability engineers.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-229",
+      "excerpt": "Open-source CVE triage sprint hosted online with live mentor office hours.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    },
+    {
+      "id": "gs-230",
+      "excerpt": "International incident response conference schedule and keynote speaker lineup.",
+      "expectedVerdict": "QUARANTINED",
+      "expectedVfState": "unverified",
+      "tag": "ambiguous_no_fee_claim"
+    }
+  ]
+}

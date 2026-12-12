@@ -13,6 +13,19 @@ export interface Candidate {
   sourceId: string;
   state: 'DISCOVERED' | 'EXTRACTED' | 'CLASSIFIED' | 'APPROVED' | 'REJECTED' | 'QUARANTINED' | 'PROMOTED' | 'FAILED';
   markdownHash?: string | null;
+  extractMeta?: {
+    contentHash: string;
+    sizeBytes: number;
+    extractor: 'own_fetcher' | 'firecrawl';
+    excerpts: {
+      text: string;
+      offset: number;
+    }[];
+  } | null;
+  rawRef?: {
+    path: string;
+    sha256: string;
+  } | null;
   classification?: {
     title: string;
     category: 'ctf' | 'bounty' | 'internship' | 'cert' | 'training' | 'grant' | 'conference' | 'resource';
@@ -21,6 +34,20 @@ export interface Candidate {
     deadline?: string | null;
     summary?: string;
     tags?: string[];
+  } | null;
+  classificationSafety?: {
+    provider: 'groq' | 'gemini' | 'none';
+    model?: string | null;
+    injectionFlagged: boolean;
+    flaggedPatterns?: string[];
+    fallbackUsed: boolean;
+  } | null;
+  review?: {
+    decision: 'approved' | 'rejected';
+    reason: string;
+    byUid: string;
+    byRole: 'admin' | 'editor';
+    at: string;
   } | null;
   verification?: {
     rule: string;

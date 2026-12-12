@@ -23,6 +23,12 @@ from apps.api.auth import (
 )
 from apps.api.config import load_api_settings
 from apps.api.logging_utils import configure_logging
+from apps.api.quarantine import (
+    QuarantineApiError,
+    apply_quarantine_decision,
+    get_quarantine_candidate_detail,
+    list_quarantined_candidates,
+)
 from workers.shared.audit import append_audit_entry, verify_audit_chain
 from workers.shared.firestore_client import check_firestore_ready, get_firestore_client
 
@@ -183,22 +189,63 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def admin_quarantine_list() -> tuple[Response, int]:
         admin: AuthenticatedAdmin = g.admin
         db = get_firestore_client()
-        snaps = (
-            db.collection("candidates")
-            .where(filter=FieldFilter("state", "==", "QUARANTINED"))
-            .limit(50)
-            .stream()
-        )
-        items = [s.to_dict() for s in snaps]
-        append_audit_entry(
-            db,
-            actor=f"{admin.role}:{admin.uid}",
-            action="quarantine.list",
-            target="candidates",
-            outcome="success",
-            metadata={"count": len(items)},
-        )
-        return jsonify({"items": items}), 200
+        state = request.args.get("state", "QUARANTINED")
+        raw_limit = request.args.get("limit", "50")
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            limit = 50
+        try:
+            res = list_quarantined_candidates(db, admin=admin, state=state, limit=limit)
+            return jsonify(res), 200
+        except QuarantineApiError as exc:
+            return jsonify({"error": exc.error_code}), exc.status_code
+
+    @app.get("/admin/api/candidates/quarantine/<candidate_id>")
+    @require_admin(roles=("admin", "editor"))
+    def admin_quarantine_view(candidate_id: str) -> tuple[Response, int]:
+        admin: AuthenticatedAdmin = g.admin
+        db = get_firestore_client()
+        try:
+            res = get_quarantine_candidate_detail(db, admin=admin, candidate_id=candidate_id)
+            return jsonify(res), 200
+        except QuarantineApiError as exc:
+            return jsonify({"error": exc.error_code}), exc.status_code
+
+    def _handle_quarantine_decision(
+        candidate_id: str, forced_decision: str | None = None
+    ) -> tuple[Response, int]:
+        admin: AuthenticatedAdmin = g.admin
+        db = get_firestore_client()
+        body = request.get_json(silent=True) or {}
+        decision = forced_decision if forced_decision is not None else body.get("decision")
+        reason = body.get("reason")
+        try:
+            res = apply_quarantine_decision(
+                db,
+                admin=admin,
+                candidate_id=candidate_id,
+                decision=decision,
+                reason=reason,
+            )
+            return jsonify(res), 200
+        except QuarantineApiError as exc:
+            return jsonify({"error": exc.error_code}), exc.status_code
+
+    @app.post("/admin/api/candidates/quarantine/<candidate_id>/decision")
+    @require_admin(roles=("admin", "editor"))
+    def admin_quarantine_decision(candidate_id: str) -> tuple[Response, int]:
+        return _handle_quarantine_decision(candidate_id)
+
+    @app.post("/admin/api/candidates/quarantine/<candidate_id>/approve")
+    @require_admin(roles=("admin", "editor"))
+    def admin_quarantine_approve(candidate_id: str) -> tuple[Response, int]:
+        return _handle_quarantine_decision(candidate_id, forced_decision="approve")
+
+    @app.post("/admin/api/candidates/quarantine/<candidate_id>/reject")
+    @require_admin(roles=("admin", "editor"))
+    def admin_quarantine_reject(candidate_id: str) -> tuple[Response, int]:
+        return _handle_quarantine_decision(candidate_id, forced_decision="reject")
 
     @app.get("/admin/api/audit")
     @require_admin(roles=("admin",))

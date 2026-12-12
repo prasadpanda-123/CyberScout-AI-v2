@@ -191,16 +191,16 @@ Every rule has a unit test in the emulator (read other user's doc, escalate role
 
 | # | Stage | Input state | Output state | Notes |
 | --- | --- | --- | --- | --- |
-| 1 | Discover (Tavily) | none | DISCOVERED | Deterministic ID, idempotent insert, query budget |
-| 2 | Extract (Firecrawl; fallback requests+BeautifulSoup; Playwright only when JS is required) | DISCOVERED | EXTRACTED | robots.txt respected, 2 MB cap, SSRF guard |
-| 3 | Classify (Groq primary, Gemini fallback) | EXTRACTED | CLASSIFIED | Section 7.4 |
-| 4 | Verify free (rule engine) | CLASSIFIED | APPROVED / REJECTED / QUARANTINED | Section 7.3 |
-| 5 | Promote | APPROVED | PROMOTED | Upsert by oppId; update `lastSeenAt` |
-| 6 | Direct collectors | none | published candidates | Priority: GitHub Search API (3 split non-OR queries: `topic:bug-bounty archived:false`, `topic:ctf archived:false`, `topic:cybersecurity archived:false`; unauthenticated limit `10 req/min`, authenticated `GITHUB_TOKEN` `30 req/min`), CTFtime API, RSS first; then GSoC, Devpost, Microsoft Learn, Outreachy, YouTube. LinkedIn stays excluded (scraping and ToS risk) |
-| 7 | Normalize and dedupe | any | normalized | ISO dates, taxonomy mapping, HTML stripping, URL hash plus fuzzy title/provider match |
-| 8 | Enrich | normalized | scored | Quality score, lifecycle, link check, additive score with stored breakdown |
-| 9 | Publish | scored | snapshots | Rebuild affected `feed_snapshots`, bump `feed_version` |
-| 10 | Notify | new or reopened | outbox | Section 8 |
+| 1 | Discover (Tavily) | none | DISCOVERED | Deterministic ID, idempotent insert, `TAVILY_MAX_QUERIES_PER_RUN=3` / `TAVILY_MAX_CREDITS_PER_RUN=5`, every URL treated untrusted (`safe_fetch` / `validate_public_url`) |
+| 2 | Extract (own fetcher default; Firecrawl disabled via `FIRECRAWL_ENABLED=false`) | DISCOVERED | EXTRACTED | `robots.txt` respected, 2 MB cap, SSRF guard, hidden HTML & comment stripping; Firestore stores hash/size + pricing excerpts (`<= 2 KB` total) only (never full page text) |
+| 3 | Classify (Groq primary, Gemini fallback) | EXTRACTED | CLASSIFIED | Section 7.4 (`AI_MAX_CLASSIFICATIONS_PER_RUN=25`, metadata JSON only) |
+| 4 | Direct collectors | none | CLASSIFIED | Priority: GitHub Search API (3 split non-OR queries: `topic:bug-bounty archived:false`, `topic:ctf archived:false`, `topic:cybersecurity archived:false`; unauthenticated limit `10 req/min`, authenticated `GITHUB_TOKEN` `30 req/min`), CTFtime API, RSS first; LinkedIn stays excluded (`BLOCKED_DOMAINS`) |
+| 5 | Normalize and dedupe | CLASSIFIED | CLASSIFIED / APPROVED / REJECTED / QUARANTINED | Canonical URL, fuzzy dedupe; direct collectors stay `unverified` (`direct_structured_source`) while extracted pages pass to `VerifyStage` |
+| 6 | Verify free (rule engine) | CLASSIFIED | APPROVED / REJECTED / QUARANTINED | Section 7.3 (`p3_rule_engine_v1`) |
+| 7 | Enrich & Promote | APPROVED | PROMOTED | Upsert `opportunities/{oppId}`, quality score + breakdown, lifecycle, link health, source health `sources/{id}/health/{day}`, update `lastSeenAt` |
+| 8 | Raw archive (`cyberscout-data`) | transient | rawRef | Push gzipped JSONL (`<= 1 MB`) via GitHub Contents API (`DATA_REPO_TOKEN`), attach `rawRef` (`path` + `sha256`); failure recorded cleanly without aborting run |
+| 9 | Publish | promoted | snapshots | Rebuild `feed_snapshots`, assert zero `verified_free`/unevidenced `verified`, bump `feed_version` |
+| 10 | Notify | new or reopened | outbox | Section 8 (`P4`) |
 
 ### 7.3 Verified Free: Improved Rules
 
@@ -210,10 +210,10 @@ The label shown to users is 'Verified Free' with the evidence quote, source URL 
 - Fee detection needs context: currency or fee words (fee, cost, price, tuition, registration, payment, enroll) within a window of an apply/join/participate term. Prize context (prize, bounty, stipend, grant, reward, payout, 'up to', 'earn') cancels the match. Include ₹ and common currency codes.
 - Negation handling: 'no registration fee', 'free of charge', 'no cost' count as affirmative free evidence.
 - 'Free trial', 'freemium', 'free tier then paid' map to QUARANTINED with reason `conditional_free`, never APPROVED.
-- Precedence stays: mandatory fee leads to REJECTED, contradictory leads to QUARANTINED, affirmative evidence or trusted domain leads to APPROVED. Missing or short content leads to QUARANTINED.
-- Re-verify active items every 14 days (reverify.yml). If the fee state changes, auto-demote to hidden and alert admins.
-- Quality gate in CI: a golden set of 200+ labeled pages. Target: false-approve rate under 1% and false-reject under 10%. The build fails if it regresses.
-- Admin overrides require a reason and are written to the audit chain.
+- Precedence stays: mandatory fee leads to REJECTED, contradictory leads to QUARANTINED, affirmative evidence leads to APPROVED. Missing or short content leads to QUARANTINED. No `'verified'` state survives without matching quote/offset/pageHash evidence.
+- Re-verify active items every 14 days (`reverify.yml`). If the fee state changes, auto-demote (`published=false`, `qualityStatus=demoted`, reason recorded) and rebuild snapshots.
+- Quality gate in CI (`python -m workers.pipeline.golden_gate`): golden set of `>= 200` short excerpts (`<= 500` chars) + `>= 30` prompt-injection corpus. Gate: false-approve under 1% and false-reject under 10%. The build fails if it regresses.
+- Admin/editor Quarantine Review API (`GET /admin/api/candidates/quarantine`, `GET .../quarantine/{id}`, `POST .../quarantine/{id}/decision`, `/approve`, `/reject`) enforces mandatory reason on overrides, preserves honesty on overridden items lacking affirmative quotes, and writes every action to the audit chain (`<= 2,500` writes and `<= 6,000` reads per run).
 
 ### 7.4 Classification Safety
 

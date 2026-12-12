@@ -11,9 +11,10 @@ Living threat model updated alongside every phase. Controls marked `(P0)` are ac
 | Browser -> Privileged Flask API | Admin auth, destructive actions, `/me/*` | Firebase ID token + TOTP + 15-min in-memory bearer token + `ProxyFix` (1 hop) + explicit multi-origin `ALLOWED_ORIGIN` CORS `(P0.5/P0.6/P1)` |
 | Render API Boot -> Runtime Config | Env vars, Secret Files | Fail-closed boot check rejecting missing, short (<32 chars), or default secrets and wildcard CORS `(P0.5)` |
 | Webhooks / Unsubscribe -> API | Provider callbacks, `/u/<token>` | Provider HMAC/signature verification `(P4)`, signed HMAC unsubscribe token `(P4)` |
-| Workers -> External Web / APIs | Scraped HTML/markdown, redirects, DNS | Single SSRF guard (DNS resolve, private/metadata IP block, IP pin, max 3 redirects) `(P2)` |
-| Scraped Content -> LLM Classifier | Prompt injections, hidden HTML | Strip hidden/comments, delimit untrusted text, Pydantic schema validation, deterministic rule engine `(P3)` |
-| Server -> `audit_logs` | Concurrent API/worker writes, tampering | Server-side only via `workers/shared/audit` transaction on `audit_head/current` `(P0)` + daily external anchor in `cyberscout-data` `(P6)` |
+| Workers -> External Web / APIs | Scraped HTML/markdown, redirects, DNS, Tavily URLs | Single SSRF guard (DNS resolve, private/metadata IP block, IP pin, max 3 GET redirects, no secret-bearing write redirects), `robots.txt`, ToS blocklist, 2 MB cap; `FIRECRAWL_ENABLED=false` default `(P2/P3)` |
+| Scraped Content -> LLM Classifier | Prompt injections, hidden HTML, forged delimiters, leakage triggers | Strip hidden CSS/attrs and HTML comments, delimit untrusted text, cap at 4,000 chars, regex injection screen, schema-constrained Groq->Gemini JSON (`no tools`, Pydantic `extra="forbid"`), instruction-leak rejection, metadata-only output (deterministic rule engine decides approval) `(P3)` |
+| Workers -> `cyberscout-data` | Raw web payloads, GitHub Contents API retries | Gzipped JSONL (`<= 1 MB` compressed cap) pushed via `DATA_REPO_TOKEN` (`cyberscout-data` `contents:write` only); Firestore stores only `rawRef` (`path` + `sha256`); failure recorded cleanly without aborting run; public CI logs print counts/IDs/error codes only `(P3)` |
+| Server -> `audit_logs` | Concurrent API/worker writes, tampering, quarantine overrides | Server-side only via `workers/shared/audit` transaction on `audit_head/current` `(P0)`; Quarantine list/view/approve/reject require admin/editor bearer token + mandatory reason recorded atomically in audit chain `(P3)` + daily external anchor in `cyberscout-data` `(P6)` |
 
 ## 2. Mitigated Threat Scenarios
 

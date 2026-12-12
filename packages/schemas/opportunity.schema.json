@@ -95,6 +95,29 @@
     "linkHealth": {
       "$ref": "#/definitions/LinkHealth"
     },
+    "sourceId": {
+      "type": ["string", "null"]
+    },
+    "lastReverifiedAt": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "demotionReason": {
+      "type": ["string", "null"],
+      "maxLength": 500
+    },
+    "reviewOverride": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["decision", "reason", "byUid", "byRole", "at"],
+      "properties": {
+        "decision": { "type": "string", "enum": ["approved", "rejected"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "byUid": { "type": "string", "minLength": 1 },
+        "byRole": { "type": "string", "enum": ["admin", "editor"] },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
     "rawRef": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -114,8 +137,8 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 2,
-      "default": 2
+      "minimum": 3,
+      "default": 3
     }
   },
   "definitions": {

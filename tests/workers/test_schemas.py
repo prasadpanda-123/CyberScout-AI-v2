@@ -47,7 +47,7 @@ def test_opportunity_requires_explicit_published_flag() -> None:
                 "checkedAt": "2026-11-29T00:00:00Z",
             },
             "lastSeenAt": "2026-11-29T00:00:00Z",
-            "schemaVersion": 2,
+            "schemaVersion": 3,
         }
     )
     assert opp.published is True
@@ -77,7 +77,7 @@ def test_all_generated_models_instantiate() -> None:
             "sourceId": "github",
             "state": "DISCOVERED",
             "retries": 0,
-            "schemaVersion": 2,
+            "schemaVersion": 3,
         }
     )
     assert candidate.state.value == "DISCOVERED"
@@ -127,7 +127,7 @@ def test_all_generated_models_instantiate() -> None:
             "startedAt": "2026-11-29T00:00:00Z",
             "stages": {},
             "status": "running",
-            "schemaVersion": 1,
+            "schemaVersion": 2,
         }
     )
     source = SourceConfig.model_validate(

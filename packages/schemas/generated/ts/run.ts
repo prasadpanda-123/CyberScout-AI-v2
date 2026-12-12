@@ -29,5 +29,19 @@ export interface PipelineRun {
     maxReads: number;
     maxWrites: number;
   } | null;
+  rawArchive?: {
+    status: 'archived' | 'skipped' | 'failed';
+    path?: string | null;
+    sha256?: string | null;
+    compressedBytes: number;
+    errorCode?: string | null;
+  } | null;
+  aiBudgets?: {
+    tavilyQueries?: number;
+    tavilyCredits?: number;
+    aiClassifications?: number;
+    aiFallbacks?: number;
+    firecrawlPages?: number;
+  } | null;
   schemaVersion: number;
 }

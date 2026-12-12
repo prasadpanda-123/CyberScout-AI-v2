@@ -1,4 +1,4 @@
-"""Modular pipeline stage registry: Collect, Normalize/Dedupe, Enrich/Promote, Publish."""
+"""Modular pipeline stage registry: P3 Discovery/Extract/Classify + P2 Direct/Promote/Publish."""
 
 from __future__ import annotations
 
@@ -14,11 +14,15 @@ from typing import Any
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from packages.schemas.generated.python import Candidate, Opportunity
+from workers.pipeline.classify import classify_untrusted_page
 from workers.pipeline.collectors import (
     COLLECTOR_ORDER,
     CollectOutcome,
     collect_source,
 )
+from workers.pipeline.config import AiPipelineConfig, load_ai_pipeline_config
+from workers.pipeline.discovery import DiscoveryOutcome, discover_via_tavily
+from workers.pipeline.extract import extract_candidate_page
 from workers.pipeline.normalize import (
     assess_direct_source_fee,
     canonicalize_url,
@@ -31,6 +35,7 @@ from workers.pipeline.normalize import (
     parse_iso_datetime,
     to_snapshot_summary,
 )
+from workers.pipeline.verify_free import verify_free_content
 from workers.shared.honesty import can_claim_verified_free
 from workers.shared.http_client import HttpTransport, check_link_health
 from workers.shared.migrations import (
@@ -40,6 +45,7 @@ from workers.shared.migrations import (
     migrate_opportunity,
 )
 from workers.shared.quota import QuotaSession
+from workers.shared.raw_archive import RawArchiveResult, push_raw_archive
 
 LEASE_SECONDS = 900  # 15 min per candidate processing lease
 MAX_RETRIES = 3
@@ -77,8 +83,14 @@ class PipelineContext:
     run_id: str
     quota: QuotaSession
     logger: logging.Logger
+    config: AiPipelineConfig = field(default_factory=lambda: load_ai_pipeline_config({}))
     transport: HttpTransport | None = None
     github_token: str | None = None
+    tavily_api_key: str | None = None
+    firecrawl_api_key: str | None = None
+    groq_api_key: str | None = None
+    gemini_api_key: str | None = None
+    data_repo_token: str | None = None
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
     opportunities_cache: dict[str, dict[str, Any]] | None = None
     migrated_opportunities_ids: set[str] = field(default_factory=set)
@@ -86,6 +98,21 @@ class PipelineContext:
     sources_cache: dict[str, dict[str, Any]] | None = None
     active_run_holders: dict[str, bool] = field(default_factory=dict)
     on_before_batch_commit: Callable[[str], None] | None = None
+    transient_texts: dict[str, str] = field(default_factory=dict)
+    archive_records: list[dict[str, Any]] = field(default_factory=list)
+    touched_candidate_ids: set[str] = field(default_factory=set)
+    touched_opp_ids: set[str] = field(default_factory=set)
+    source_health_deltas: list[dict[str, Any]] = field(default_factory=list)
+    ai_budgets: dict[str, int] = field(
+        default_factory=lambda: {
+            "tavilyQueries": 0,
+            "tavilyCredits": 0,
+            "aiClassifications": 0,
+            "aiFallbacks": 0,
+            "firecrawlPages": 0,
+        }
+    )
+    raw_archive_result: RawArchiveResult | None = None
 
     def is_holder_running(self, holder: str) -> bool:
         """Return True only when the lease-holding run doc exists and is still running."""
@@ -174,6 +201,475 @@ def _order_by_source_priority(
     )
 
 
+def _update_source_health_doc(
+    ctx: PipelineContext,
+    *,
+    source_id: str,
+    source_type: str,
+    robots_ok: bool,
+    ok: bool,
+    error: str | None,
+    items_count: int = 0,
+    feed_url: str | None = None,
+    etag: str | None = None,
+    last_modified: str | None = None,
+    prev_source: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    now_iso = iso_utc(ctx.now)
+    src = dict(prev_source or {})
+    src["id"] = source_id
+    src["type"] = source_type
+    src["enabled"] = bool(src.get("enabled", True))
+    src["robotsOk"] = robots_ok
+    src["robotsCheckedAt"] = now_iso
+    src["lastFetchedAt"] = now_iso
+    src["schemaVersion"] = int(src.get("schemaVersion") or 1)
+    if feed_url is not None and "feedUrl" not in src:
+        src["feedUrl"] = feed_url
+    if ok:
+        if etag is not None:
+            src["etag"] = etag
+        if last_modified is not None:
+            src["lastModified"] = last_modified
+        src["lastError"] = None
+        src["consecutiveFailureDays"] = 0
+        src["successRate"] = min(1.0, round(float(src.get("successRate", 1.0)) * 0.8 + 0.2, 3))
+    else:
+        src["lastError"] = error
+        src["consecutiveFailureDays"] = int(src.get("consecutiveFailureDays") or 0) + 1
+        src["successRate"] = max(0.0, round(float(src.get("successRate", 1.0)) * 0.8, 3))
+
+    ctx.source_health_deltas.append(
+        {
+            "sourceId": source_id,
+            "type": source_type,
+            "enabled": src["enabled"],
+            "robotsOk": robots_ok,
+            "successRate": src["successRate"],
+            "lastError": src["lastError"],
+            "itemsCount": items_count,
+            "ok": ok,
+            "updatedAt": now_iso,
+        }
+    )
+    return src
+
+
+class TavilyDiscoverStage(Stage):
+    """Stage 1 (P3): Credit-capped Tavily search staging untrusted URLs in DISCOVERED."""
+
+    name = "discover"
+
+    def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
+        if not ctx.config.tavily_enabled or not (ctx.tavily_api_key or "").strip():
+            return []
+        sources_map = ctx.load_sources()
+        src = sources_map.get("tavily-discovery")
+        if src is not None and not src.get("enabled", True):
+            return []
+        return [src or {"id": "tavily-discovery", "type": "tavily", "enabled": True}]
+
+    def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
+        if not items:
+            return {"outcome": DiscoveryOutcome(ok=True, skipped=True)}
+        out = discover_via_tavily(
+            config=ctx.config,
+            api_key=ctx.tavily_api_key,
+            transport=ctx.transport,
+            source_id="tavily-discovery",
+        )
+        ctx.ai_budgets["tavilyQueries"] += out.queries_used
+        ctx.ai_budgets["tavilyCredits"] += out.credits_used
+        ctx.archive_records.extend(out.archive_records)
+        ctx.logger.info(
+            "tavily_discovered",
+            extra={
+                "run_id": ctx.run_id,
+                "stage": self.name,
+                "source_id": "tavily-discovery",
+                "counts": {
+                    "queries": out.queries_used,
+                    "credits": out.credits_used,
+                    "urls_returned": out.urls_returned,
+                    "urls_accepted": len(out.items),
+                    "urls_rejected_untrusted": out.urls_rejected_untrusted,
+                    "http_status": out.http_status,
+                    "ok": 1 if out.ok else 0,
+                },
+            },
+        )
+        return {"outcome": out}
+
+    def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
+        stats = StageStats()
+        out: DiscoveryOutcome = outcomes["outcome"]
+        if out.skipped:
+            return stats
+
+        stats.processed += 1
+        sources_map = ctx.load_sources()
+        prev_src = sources_map.get("tavily-discovery")
+        src_doc = _update_source_health_doc(
+            ctx,
+            source_id="tavily-discovery",
+            source_type="tavily",
+            robots_ok=True,
+            ok=out.ok,
+            error=out.error,
+            items_count=len(out.items),
+            prev_source=prev_src,
+        )
+        ctx.quota.queue_set(
+            ctx.quota.db.collection("sources").document("tavily-discovery"), src_doc
+        )
+        if ctx.sources_cache is not None:
+            ctx.sources_cache["tavily-discovery"] = src_doc
+        if out.ok:
+            stats.succeeded += 1
+        else:
+            stats.failed += 1
+            if out.error:
+                stats.errors.append(f"tavily-discovery:{out.error}")
+
+        existing_snaps = ctx.quota.stream_collection(ctx.quota.db.collection("candidates"))
+        existing_map = {
+            s.id: migrate_candidate(s.to_dict() or {}, now=ctx.now).doc for s in existing_snaps
+        }
+
+        for disc in out.items:
+            try:
+                existing = existing_map.get(disc.candidate_id)
+                if existing and existing.get("state") in {
+                    "DISCOVERED",
+                    "EXTRACTED",
+                    "CLASSIFIED",
+                    "APPROVED",
+                    "PROMOTED",
+                    "REJECTED",
+                    "QUARANTINED",
+                }:
+                    continue
+                if existing and _is_actively_leased(ctx, existing):
+                    continue
+                cand_model = Candidate.model_validate(
+                    {
+                        "id": disc.candidate_id,
+                        "url": disc.url,
+                        "sourceId": disc.source_id,
+                        "state": "DISCOVERED",
+                        "markdownHash": None,
+                        "extractMeta": None,
+                        "rawRef": None,
+                        "classification": (
+                            {
+                                "title": disc.title_hint,
+                                "category": "training",
+                                "opportunityKind": "opportunity",
+                                "provider": "Pending Extraction",
+                                "summary": disc.title_hint,
+                                "tags": [],
+                            }
+                            if disc.title_hint
+                            else None
+                        ),
+                        "classificationSafety": None,
+                        "verification": None,
+                        "review": None,
+                        "retries": int(existing.get("retries", 0)) if existing else 0,
+                        "lastError": None,
+                        "promotedOppId": None,
+                        "sourceScoreHint": disc.score_hint,
+                        "lease": None,
+                        "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
+                    }
+                )
+                dumped = cand_model.model_dump(mode="json")
+                ctx.touched_candidate_ids.add(disc.candidate_id)
+                ctx.quota.queue_set(
+                    ctx.quota.db.collection("candidates").document(disc.candidate_id),
+                    dumped,
+                )
+            except Exception as exc:
+                stats.processed += 1
+                stats.failed += 1
+                stats.errors.append(f"discover_cand:{type(exc).__name__}")
+
+        if ctx.on_before_batch_commit:
+            ctx.on_before_batch_commit(self.name)
+        ctx.quota.flush()
+        return stats
+
+
+class ExtractStage(Stage):
+    """Stage 2 (P3): Robots-respecting, 2 MB capped readable extraction (<= 2 KB excerpts in DB)."""
+
+    name = "extract"
+
+    def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
+        return _select_ready_candidates(ctx, "DISCOVERED")
+
+    def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
+        updates: list[dict[str, Any]] = []
+        firecrawl_used = 0
+        for cand in items:
+            cand_id = str(cand["id"])
+            try:
+                remaining_fc = max(
+                    0,
+                    ctx.config.firecrawl_max_pages_per_run
+                    - ctx.ai_budgets["firecrawlPages"]
+                    - firecrawl_used,
+                )
+                res = extract_candidate_page(
+                    str(cand["url"]),
+                    config=ctx.config,
+                    transport=ctx.transport,
+                    firecrawl_api_key=ctx.firecrawl_api_key,
+                    firecrawl_budget_remaining=remaining_fc,
+                )
+                if res.used_firecrawl:
+                    firecrawl_used += 1
+                if not res.ok:
+                    retries = int(cand.get("retries", 0)) + 1
+                    err_code = res.error or "extract_failed"
+                    next_state = (
+                        "FAILED"
+                        if retries >= MAX_RETRIES
+                        or err_code.startswith("unsafe_url:")
+                        or err_code == "robots_disallowed"
+                        else "DISCOVERED"
+                    )
+                    updates.append(
+                        {
+                            "id": cand_id,
+                            "ok": False,
+                            "error": err_code,
+                            "doc": migrate_candidate(
+                                {
+                                    **cand,
+                                    "state": next_state,
+                                    "retries": retries,
+                                    "lastError": err_code,
+                                    "lease": None,
+                                },
+                                now=ctx.now,
+                            ).doc,
+                        }
+                    )
+                    continue
+
+                ctx.transient_texts[cand_id] = res.clean_text
+                ctx.archive_records.append(
+                    {
+                        "kind": "extracted_page",
+                        "candidateId": cand_id,
+                        "sourceId": cand.get("sourceId"),
+                        "url": cand.get("url"),
+                        "httpStatus": res.http_status,
+                        "contentHash": res.content_hash,
+                        "sizeBytes": res.size_bytes,
+                        "extractor": res.extractor,
+                        "text": res.clean_text[:8000],
+                    }
+                )
+                updated_doc = Candidate.model_validate(
+                    {
+                        **cand,
+                        "state": "EXTRACTED",
+                        "markdownHash": res.content_hash,
+                        "extractMeta": {
+                            "contentHash": res.content_hash,
+                            "sizeBytes": res.size_bytes,
+                            "extractor": res.extractor,
+                            "excerpts": res.excerpts,
+                        },
+                        "lastError": None,
+                        "lease": None,
+                        "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
+                    }
+                ).model_dump(mode="json")
+                updates.append({"id": cand_id, "ok": True, "doc": updated_doc})
+            except Exception as exc:
+                retries = int(cand.get("retries", 0)) + 1
+                err_code = f"extract_exc:{type(exc).__name__}"
+                updates.append(
+                    {
+                        "id": cand_id,
+                        "ok": False,
+                        "error": err_code,
+                        "doc": migrate_candidate(
+                            {
+                                **cand,
+                                "state": "FAILED" if retries >= MAX_RETRIES else "DISCOVERED",
+                                "retries": retries,
+                                "lastError": err_code,
+                                "lease": None,
+                            },
+                            now=ctx.now,
+                        ).doc,
+                    }
+                )
+        ctx.ai_budgets["firecrawlPages"] += firecrawl_used
+        return {"updates": updates}
+
+    def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
+        stats = StageStats()
+        for entry in outcomes["updates"]:
+            stats.processed += 1
+            ctx.touched_candidate_ids.add(entry["id"])
+            if entry["ok"]:
+                stats.succeeded += 1
+            else:
+                stats.failed += 1
+                stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
+            ctx.quota.queue_set(
+                ctx.quota.db.collection("candidates").document(entry["id"]),
+                entry["doc"],
+            )
+        if ctx.on_before_batch_commit:
+            ctx.on_before_batch_commit(self.name)
+        ctx.quota.flush()
+        return stats
+
+
+class ClassifyStage(Stage):
+    """Stage 3 (P3): Schema-constrained Groq/Gemini metadata extractor (never decides approval)."""
+
+    name = "classify"
+
+    def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
+        return _select_ready_candidates(ctx, "EXTRACTED")
+
+    def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
+        updates: list[dict[str, Any]] = []
+        for cand in items:
+            cand_id = str(cand["id"])
+            try:
+                clean_text = ctx.transient_texts.get(cand_id)
+                if clean_text is None:
+                    # Crash-resume support from EXTRACTED without storing full text in Firestore:
+                    # re-fetch safely once before falling back to stored excerpts.
+                    re_ext = extract_candidate_page(
+                        str(cand["url"]),
+                        config=ctx.config,
+                        transport=ctx.transport,
+                        firecrawl_api_key=ctx.firecrawl_api_key,
+                        firecrawl_budget_remaining=0,
+                    )
+                    if re_ext.ok and re_ext.clean_text:
+                        clean_text = re_ext.clean_text
+                        ctx.transient_texts[cand_id] = clean_text
+                        ctx.archive_records.append(
+                            {
+                                "kind": "extracted_page",
+                                "candidateId": cand_id,
+                                "sourceId": cand.get("sourceId"),
+                                "url": cand.get("url"),
+                                "httpStatus": re_ext.http_status,
+                                "contentHash": re_ext.content_hash,
+                                "sizeBytes": re_ext.size_bytes,
+                                "extractor": re_ext.extractor,
+                                "text": re_ext.clean_text[:8000],
+                            }
+                        )
+                    else:
+                        excerpts = (cand.get("extractMeta") or {}).get("excerpts") or []
+                        clean_text = "\n".join(
+                            str(ex.get("text") or "") for ex in excerpts if isinstance(ex, dict)
+                        )
+                        if clean_text:
+                            ctx.transient_texts[cand_id] = clean_text
+
+                cls_hint = cand.get("classification") or {}
+                title_hint = str(cls_hint.get("title") or "")
+                res = classify_untrusted_page(
+                    raw_or_clean_text=clean_text,
+                    url=str(cand["url"]),
+                    config=ctx.config,
+                    title_hint=title_hint,
+                    groq_api_key=ctx.groq_api_key,
+                    gemini_api_key=ctx.gemini_api_key,
+                    ai_calls_used=ctx.ai_budgets["aiClassifications"],
+                    transport=ctx.transport,
+                )
+                if res.consumed_ai_call:
+                    ctx.ai_budgets["aiClassifications"] += 1
+                if res.fallback_used:
+                    ctx.ai_budgets["aiFallbacks"] += 1
+
+                ctx.logger.info(
+                    "candidate_classified",
+                    extra={
+                        "run_id": ctx.run_id,
+                        "stage": self.name,
+                        "item_id": cand_id[:16],
+                        "counts": {
+                            "provider": res.provider,
+                            "fallback_used": 1 if res.fallback_used else 0,
+                            "injection_flagged": 1 if res.injection_flagged else 0,
+                        },
+                    },
+                )
+                updated_doc = Candidate.model_validate(
+                    {
+                        **cand,
+                        "state": "CLASSIFIED",
+                        "classification": res.metadata,
+                        "classificationSafety": {
+                            "provider": res.provider,
+                            "model": res.model,
+                            "injectionFlagged": res.injection_flagged,
+                            "flaggedPatterns": list(res.flagged_patterns),
+                            "fallbackUsed": res.fallback_used,
+                        },
+                        "lastError": None,
+                        "lease": None,
+                        "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
+                    }
+                ).model_dump(mode="json")
+                updates.append({"id": cand_id, "ok": True, "doc": updated_doc})
+            except Exception as exc:
+                retries = int(cand.get("retries", 0)) + 1
+                err_code = f"classify_exc:{type(exc).__name__}"
+                updates.append(
+                    {
+                        "id": cand_id,
+                        "ok": False,
+                        "error": err_code,
+                        "doc": migrate_candidate(
+                            {
+                                **cand,
+                                "state": "FAILED" if retries >= MAX_RETRIES else "EXTRACTED",
+                                "retries": retries,
+                                "lastError": err_code,
+                                "lease": None,
+                            },
+                            now=ctx.now,
+                        ).doc,
+                    }
+                )
+        return {"updates": updates}
+
+    def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
+        stats = StageStats()
+        for entry in outcomes["updates"]:
+            stats.processed += 1
+            ctx.touched_candidate_ids.add(entry["id"])
+            if entry["ok"]:
+                stats.succeeded += 1
+            else:
+                stats.failed += 1
+                stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
+            ctx.quota.queue_set(
+                ctx.quota.db.collection("candidates").document(entry["id"]),
+                entry["doc"],
+            )
+        if ctx.on_before_batch_commit:
+            ctx.on_before_batch_commit(self.name)
+        ctx.quota.flush()
+        return stats
+
+
 class DirectCollectStage(Stage):
     """Stage 1 (P2): Poll enabled direct collectors in priority order and upsert candidates."""
 
@@ -238,32 +734,40 @@ class DirectCollectStage(Stage):
                 )
 
         sources_map = ctx.load_sources()
-        now_iso = iso_utc(ctx.now)
         seen_in_run: set[str] = set()
 
         for out in source_outcomes:
             stats.processed += 1
-            src = dict(sources_map.get(out.source_id, {}))
-            src["robotsOk"] = out.robots_ok
-            src["robotsCheckedAt"] = now_iso
-            src["lastFetchedAt"] = now_iso
+            src = _update_source_health_doc(
+                ctx,
+                source_id=out.source_id,
+                source_type=out.source_type,
+                robots_ok=out.robots_ok,
+                ok=out.ok,
+                error=out.error,
+                items_count=len(out.items),
+                etag=out.etag if out.ok else None,
+                last_modified=out.last_modified if out.ok else None,
+                prev_source=sources_map.get(out.source_id),
+            )
             if out.ok:
-                src["etag"] = out.etag
-                src["lastModified"] = out.last_modified
-                src["lastError"] = None
-                src["consecutiveFailureDays"] = 0
-                src["successRate"] = min(
-                    1.0, round(float(src.get("successRate", 1.0)) * 0.8 + 0.2, 3)
-                )
                 stats.succeeded += 1
             else:
-                src["lastError"] = out.error
-                src["consecutiveFailureDays"] = int(src.get("consecutiveFailureDays") or 0) + 1
-                src["successRate"] = max(0.0, round(float(src.get("successRate", 1.0)) * 0.8, 3))
                 stats.failed += 1
                 if out.error:
                     stats.errors.append(f"{out.source_id}:{out.error}")
             ctx.quota.queue_set(ctx.quota.db.collection("sources").document(out.source_id), src)
+            if out.items:
+                ctx.archive_records.append(
+                    {
+                        "kind": "direct_collector",
+                        "sourceId": out.source_id,
+                        "sourceType": out.source_type,
+                        "httpStatus": out.http_status,
+                        "itemCount": len(out.items),
+                        "itemIds": [it.candidate_id for it in out.items],
+                    }
+                )
 
             dup_skipped = 0
             for item in out.items:
@@ -410,37 +914,48 @@ class NormalizeDedupeStage(Stage):
                 else:
                     known_pairs.append((target_opp_id, title, provider))
 
-                verdict, fee_reason = assess_direct_source_fee(summary)
-                page_hash = str(
-                    cand.get("markdownHash")
-                    or hashlib.sha256(summary.encode("utf-8")).hexdigest()
-                )
-                # Direct collectors have no fee-verification evidence yet (unverified until P3).
-                evidence = (
-                    [
-                        {
-                            "quote": (summary[:240] if summary else title[:240]),
-                            "offset": 0,
-                            "pageHash": page_hash,
-                        }
-                    ]
-                    if fee_reason is not None and verdict != "APPROVED"
-                    else []
-                )
-                verification = {
-                    "rule": "direct_structured_source",
-                    "reason": fee_reason or "direct_collector_unverified",
-                    "evidence": evidence,
-                }
+                is_p3_extracted = cand.get("extractMeta") is not None
+                if is_p3_extracted:
+                    # Leave state CLASSIFIED for deterministic P3 VerifyStage.
+                    next_state = "CLASSIFIED"
+                    verification = None
+                    verdict_category = str(cls.get("category") or "training")
+                    verdict_kind = str(cls.get("opportunityKind") or "opportunity")
+                else:
+                    verdict_category = category
+                    verdict_kind = opp_kind
+                    verdict, fee_reason = assess_direct_source_fee(summary)
+                    next_state = verdict
+                    page_hash = str(
+                        cand.get("markdownHash")
+                        or hashlib.sha256(summary.encode("utf-8")).hexdigest()
+                    )
+                    # Direct collectors have no fee-verification evidence yet (unverified until P3).
+                    evidence = (
+                        [
+                            {
+                                "quote": (summary[:240] if summary else title[:240]),
+                                "offset": 0,
+                                "pageHash": page_hash,
+                            }
+                        ]
+                        if fee_reason is not None and verdict != "APPROVED"
+                        else []
+                    )
+                    verification = {
+                        "rule": "direct_structured_source",
+                        "reason": fee_reason or "direct_collector_unverified",
+                        "evidence": evidence,
+                    }
                 updated = Candidate.model_validate(
                     {
                         **cand,
                         "url": canon_url,
-                        "state": verdict,
+                        "state": next_state,
                         "classification": {
                             "title": title,
-                            "category": category,
-                            "opportunityKind": opp_kind,
+                            "category": verdict_category,
+                            "opportunityKind": verdict_kind,
                             "provider": provider,
                             "deadline": cls.get("deadline"),
                             "summary": summary,
@@ -480,6 +995,116 @@ class NormalizeDedupeStage(Stage):
         stats = StageStats()
         for entry in outcomes["updates"]:
             stats.processed += 1
+            if entry["ok"]:
+                stats.succeeded += 1
+            else:
+                stats.failed += 1
+                stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
+            ctx.quota.queue_set(
+                ctx.quota.db.collection("candidates").document(entry["id"]),
+                entry["doc"],
+            )
+        if ctx.on_before_batch_commit:
+            ctx.on_before_batch_commit(self.name)
+        ctx.quota.flush()
+        return stats
+
+
+class VerifyStage(Stage):
+    """Stage 6 (P3): Deterministic Verified-Free rule engine on extracted CLASSIFIED candidates."""
+
+    name = "verify"
+
+    def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
+        return [
+            cand
+            for cand in _select_ready_candidates(ctx, "CLASSIFIED")
+            if cand.get("extractMeta") is not None
+        ]
+
+    def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
+        updates: list[dict[str, Any]] = []
+        for cand in items:
+            cand_id = str(cand["id"])
+            try:
+                clean_text = ctx.transient_texts.get(cand_id)
+                if clean_text is None:
+                    re_ext = extract_candidate_page(
+                        str(cand["url"]),
+                        config=ctx.config,
+                        transport=ctx.transport,
+                        firecrawl_api_key=ctx.firecrawl_api_key,
+                        firecrawl_budget_remaining=0,
+                    )
+                    if re_ext.ok and re_ext.clean_text:
+                        clean_text = re_ext.clean_text
+                        ctx.transient_texts[cand_id] = clean_text
+                        ctx.archive_records.append(
+                            {
+                                "kind": "extracted_page",
+                                "candidateId": cand_id,
+                                "sourceId": cand.get("sourceId"),
+                                "url": cand.get("url"),
+                                "httpStatus": re_ext.http_status,
+                                "contentHash": re_ext.content_hash,
+                                "sizeBytes": re_ext.size_bytes,
+                                "extractor": re_ext.extractor,
+                                "text": re_ext.clean_text[:8000],
+                            }
+                        )
+                    else:
+                        excerpts = (cand.get("extractMeta") or {}).get("excerpts") or []
+                        joined = "\n".join(
+                            str(ex.get("text") or "") for ex in excerpts if isinstance(ex, dict)
+                        )
+                        clean_text = joined if joined else None
+
+                safety = cand.get("classificationSafety") or {}
+                raw_inj = bool(safety.get("injectionFlagged"))
+                decision = verify_free_content(clean_text, raw_injection_flagged=raw_inj)
+                verification = {
+                    "rule": decision.rule,
+                    "reason": decision.reason,
+                    "evidence": [ev.to_dict() for ev in decision.evidence],
+                }
+                updated = Candidate.model_validate(
+                    {
+                        **cand,
+                        "state": decision.verdict,
+                        "verification": verification,
+                        "lastError": decision.reason if decision.verdict != "APPROVED" else None,
+                        "lease": None,
+                        "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
+                    }
+                ).model_dump(mode="json")
+                updates.append({"id": cand_id, "ok": True, "doc": updated})
+            except Exception as exc:
+                retries = int(cand.get("retries", 0)) + 1
+                err_code = f"verify_exc:{type(exc).__name__}"
+                updates.append(
+                    {
+                        "id": cand_id,
+                        "ok": False,
+                        "error": err_code,
+                        "doc": migrate_candidate(
+                            {
+                                **cand,
+                                "state": "FAILED" if retries >= MAX_RETRIES else "CLASSIFIED",
+                                "retries": retries,
+                                "lastError": err_code,
+                                "lease": None,
+                            },
+                            now=ctx.now,
+                        ).doc,
+                    }
+                )
+        return {"updates": updates}
+
+    def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
+        stats = StageStats()
+        for entry in outcomes["updates"]:
+            stats.processed += 1
+            ctx.touched_candidate_ids.add(entry["id"])
             if entry["ok"]:
                 stats.succeeded += 1
             else:
@@ -635,6 +1260,14 @@ class EnrichPromoteStage(Stage):
                         "priorityLabel": priority,
                         "qualityStatus": quality_status,
                         "linkHealth": link_health,
+                        "sourceId": cand.get("sourceId"),
+                        "lastReverifiedAt": (
+                            (existing_opp or {}).get("lastReverifiedAt")
+                            or (now_iso if candidate_vf["state"] == "verified" else None)
+                        ),
+                        "demotionReason": (existing_opp or {}).get("demotionReason"),
+                        "reviewOverride": (existing_opp or {}).get("reviewOverride"),
+                        "rawRef": cand.get("rawRef") or (existing_opp or {}).get("rawRef"),
                         "createdAt": (existing_opp or {}).get("createdAt") or now_iso,
                         "lastSeenAt": now_iso,
                         "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
@@ -642,6 +1275,8 @@ class EnrichPromoteStage(Stage):
                 ).model_dump(mode="json")
 
                 opp_upserts[opp_id] = opp_doc
+                ctx.touched_opp_ids.add(opp_id)
+                ctx.touched_candidate_ids.add(cand_id)
                 cand_updates.append(
                     {
                         "id": cand_id,
@@ -702,9 +1337,7 @@ class EnrichPromoteStage(Stage):
                     quarantine_reasons = ctx.migrated_quarantined.pop(opp_id, ())
                     if migrated_next.quarantined or quarantine_reasons:
                         opp_refresh_failed += 1
-                        code = (
-                            quarantine_reasons or migrated_next.reasons or ("quarantined",)
-                        )[0]
+                        code = (quarantine_reasons or migrated_next.reasons or ("quarantined",))[0]
                         opp_refresh_errors.append(f"{opp_id[:12]}:{code}")
                     else:
                         opp_refresh_succeeded += 1
@@ -758,9 +1391,99 @@ class EnrichPromoteStage(Stage):
                 entry["doc"],
             )
 
+        day_key = ctx.now.astimezone(UTC).strftime("%Y-%m-%d")
+        for delta in ctx.source_health_deltas:
+            src_id = str(delta["sourceId"])
+            health_ref = (
+                ctx.quota.db.collection("sources")
+                .document(src_id)
+                .collection("health")
+                .document(day_key)
+            )
+            ctx.quota.queue_set(health_ref, delta)
+
         if ctx.on_before_batch_commit:
             ctx.on_before_batch_commit(self.name)
         ctx.quota.flush()
+        return stats
+
+
+class RawArchiveStage(Stage):
+    """Stage 8 (P3): Push gzipped JSONL run payloads to cyberscout-data and attach rawRef."""
+
+    name = "archive"
+
+    def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
+        if not ctx.archive_records:
+            return []
+        return [{"run_id": ctx.run_id}]
+
+    def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
+        if not items:
+            result = RawArchiveResult(status="skipped", error_code="no_records_to_archive")
+            ctx.raw_archive_result = result
+            return {"result": result}
+
+        result = push_raw_archive(
+            run_id=ctx.run_id,
+            records=ctx.archive_records,
+            data_repo=ctx.config.data_repo,
+            data_token=ctx.data_repo_token,
+            now=ctx.now,
+            max_compressed_bytes=ctx.config.data_repo_max_compressed_bytes,
+            retry_attempts=ctx.config.data_repo_retry_attempts,
+            transport=ctx.transport,
+        )
+        ctx.raw_archive_result = result
+        if result.status == "failed":
+            ctx.logger.warning(
+                "raw_archive_failed",
+                extra={
+                    "run_id": ctx.run_id,
+                    "stage": self.name,
+                    "status": result.error_code,
+                    "counts": {"compressed_bytes": result.compressed_bytes},
+                },
+            )
+        else:
+            ctx.logger.info(
+                "raw_archive_finished",
+                extra={
+                    "run_id": ctx.run_id,
+                    "stage": self.name,
+                    "status": result.status,
+                    "counts": {"compressed_bytes": result.compressed_bytes},
+                },
+            )
+        return {"result": result}
+
+    def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
+        result: RawArchiveResult = outcomes["result"]
+        stats = StageStats(processed=1 if result.status != "skipped" else 0)
+        if result.status == "archived":
+            stats.succeeded = 1
+        elif result.status == "failed":
+            # Failure to archive MUST NOT fail the pipeline run; recorded on runs/{id}.rawArchive.
+            if result.error_code:
+                stats.errors.append(result.error_code)
+
+        raw_ref = result.to_raw_ref()
+        if raw_ref is not None:
+            opps_cache = ctx.load_opportunities()
+            for opp_id in ctx.touched_opp_ids:
+                if opp_id in opps_cache and opps_cache[opp_id].get("rawRef") != raw_ref:
+                    updated = {**opps_cache[opp_id], "rawRef": raw_ref}
+                    opps_cache[opp_id] = updated
+                    ctx.quota.queue_set(
+                        ctx.quota.db.collection("opportunities").document(opp_id),
+                        updated,
+                    )
+            for cand_id in ctx.touched_candidate_ids:
+                ctx.quota.queue_update(
+                    ctx.quota.db.collection("candidates").document(cand_id),
+                    {"rawRef": raw_ref},
+                )
+            ctx.quota.flush()
         return stats
 
 
@@ -775,8 +1498,7 @@ class PublishStage(Stage):
     @staticmethod
     def _shard_list(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         shards = [
-            items[i : i + SNAPSHOT_SHARD_SIZE]
-            for i in range(0, len(items), SNAPSHOT_SHARD_SIZE)
+            items[i : i + SNAPSHOT_SHARD_SIZE] for i in range(0, len(items), SNAPSHOT_SHARD_SIZE)
         ]
         return shards or [[]]
 
@@ -968,8 +1690,13 @@ class PublishStage(Stage):
 
 
 STAGE_REGISTRY: tuple[type[Stage], ...] = (
+    TavilyDiscoverStage,
+    ExtractStage,
+    ClassifyStage,
     DirectCollectStage,
     NormalizeDedupeStage,
+    VerifyStage,
     EnrichPromoteStage,
+    RawArchiveStage,
     PublishStage,
 )

@@ -814,7 +814,7 @@ def test_legacy_v1_migration_and_full_pipeline_preseeded_emulator(
     # 1. Pure migration unit checks
     failing_ctf = legacy["opportunities"][0]
     res_ctf = migrate_opportunity(failing_ctf)
-    assert res_ctf.doc["schemaVersion"] == 2
+    assert res_ctf.doc["schemaVersion"] == 3
     assert res_ctf.doc["opportunityKind"] == "event"
     assert res_ctf.doc["verifiedFree"]["state"] == "unverified"
     assert res_ctf.doc["verifiedFree"]["evidence"] == []
@@ -919,16 +919,16 @@ def test_legacy_v1_migration_and_full_pipeline_preseeded_emulator(
     for sid in ("github-cyber-programs", "github-ctf-events", "github-cyber-resources"):
         assert db.collection("sources").document(sid).get().exists
 
-    # All opportunities & candidates upgraded to schemaVersion 2; zero legacy/unevidenced claims
+    # All opportunities & candidates upgraded to schemaVersion 3; zero legacy/unevidenced claims
     for snap in db.collection("opportunities").stream():
         d = snap.to_dict() or {}
         Opportunity.model_validate(d)
-        assert d["schemaVersion"] == 2
+        assert d["schemaVersion"] == 3
         assert d["verifiedFree"]["state"] != "verified_free"
         if d["verifiedFree"]["state"] == "verified":
             assert can_claim_verified_free(d["verifiedFree"])
     for snap in db.collection("candidates").stream():
-        assert (snap.to_dict() or {})["schemaVersion"] == 2
+        assert (snap.to_dict() or {})["schemaVersion"] == 3
 
     bad_doc = db.collection("opportunities").document(bad_enum_doc["oppId"]).get().to_dict()
     assert bad_doc is not None
@@ -937,7 +937,7 @@ def test_legacy_v1_migration_and_full_pipeline_preseeded_emulator(
 
     # Rebuilt feed_snapshots contain ZERO 'verified_free' or unevidenced 'verified'
     snap_meta = db.collection("feed_snapshots").document("meta").get().to_dict()
-    assert snap_meta is not None and snap_meta["schemaVersion"] == 2
+    assert snap_meta is not None and snap_meta["schemaVersion"] == 3
     for snap in db.collection("feed_snapshots").stream():
         if snap.id == "meta":
             continue
@@ -983,7 +983,7 @@ def test_per_item_isolation_and_failure_threshold_exit_codes() -> None:
         }
     )
     assert mig.quarantined is True and mig.doc["state"] == "QUARANTINED"
-    assert mig.doc["schemaVersion"] == 2
+    assert mig.doc["schemaVersion"] == 3
 
     # Direct PublishStage isolation: unevidenced 'verified' is quarantined, valid item publishes
     from workers.pipeline.stages import PipelineContext, PublishStage
@@ -1016,7 +1016,7 @@ def test_per_item_isolation_and_failure_threshold_exit_codes() -> None:
             "checkedAt": "2026-12-12T00:00:00Z",
         },
         "lastSeenAt": "2026-12-12T00:00:00Z",
-        "schemaVersion": 2,
+        "schemaVersion": 3,
     }
     good_opp = {
         **base_fields,

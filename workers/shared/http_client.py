@@ -62,6 +62,7 @@ class HttpTransport(Protocol):
         headers: Mapping[str, str],
         timeout: float,
         max_bytes: int,
+        body: bytes | None = None,
     ) -> HttpResponse: ...
 
 
@@ -104,6 +105,16 @@ def validate_public_url(
     hostname = (parsed.hostname or "").strip().rstrip(".")
     if not hostname:
         raise UnsafeUrlError("URL hostname is missing.")
+    lowered_host = hostname.lower()
+    if lowered_host == "localhost" or lowered_host.endswith(".localhost"):
+        raise UnsafeUrlError(f"Blocked localhost destination: {hostname}")
+    # Fail closed on non-global literal IPs before invoking DNS resolution.
+    try:
+        ipaddress.ip_address(lowered_host.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        _validate_ip_address(lowered_host.strip("[]"))
     if is_blocked_domain(hostname):
         raise UnsafeUrlError(f"ToS-excluded domain: {hostname}")
 
@@ -166,6 +177,7 @@ class PinnedHttpTransport:
         headers: Mapping[str, str],
         timeout: float,
         max_bytes: int,
+        body: bytes | None = None,
     ) -> HttpResponse:
         parsed = urlparse(url)
         scheme = parsed.scheme.lower()
@@ -182,7 +194,10 @@ class PinnedHttpTransport:
             conn = _PinnedHttpConnection(hostname, port, pinned_ip=pinned_ip, timeout=timeout)
 
         try:
-            conn.request(method, path, headers=dict(headers))
+            if body is not None:
+                conn.request(method, path, body=body, headers=dict(headers))
+            else:
+                conn.request(method, path, headers=dict(headers))
             resp = conn.getresponse()
             hdr_map = {k.lower(): v for k, v in resp.getheaders()}
             chunks: list[bytes] = []
@@ -219,6 +234,7 @@ def safe_fetch(
     url: str,
     *,
     method: str = "GET",
+    body: bytes | None = None,
     etag: str | None = None,
     last_modified: str | None = None,
     extra_headers: Mapping[str, str] | None = None,
@@ -229,34 +245,42 @@ def safe_fetch(
     resolver: Callable[..., list[tuple[Any, ...]]] | None = None,
 ) -> HttpResponse:
     """Fetch a public URL with SSRF DNS+IP pinning, redirect re-checks, and no cookies."""
-    active_transport: HttpTransport = transport or PinnedHttpTransport()
+    active_transport: Any = transport or PinnedHttpTransport()
     current_url = url
     current_method = method.upper()
+    active_headers = dict(extra_headers or {})
 
     for hop in range(max_redirects + 1):
         validated_url, pinned_ip = validate_public_url(current_url, resolver=resolver)
         parsed = urlparse(validated_url)
         headers: dict[str, str] = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
-        if extra_headers:
-            for k, v in extra_headers.items():
-                if k.lower() == "cookie":
-                    continue
-                headers[k] = v
+        for k, v in active_headers.items():
+            if k.lower() == "cookie":
+                continue
+            headers[k] = v
         if hop == 0 and current_method == "GET":
             if etag:
                 headers["If-None-Match"] = etag
             if last_modified:
                 headers["If-Modified-Since"] = last_modified
 
-        resp = active_transport.request(
-            method=current_method,
-            url=validated_url,
-            pinned_ip=pinned_ip,
-            headers=headers,
-            timeout=timeout,
-            max_bytes=max_bytes,
-        )
+        req_kwargs: dict[str, Any] = {
+            "method": current_method,
+            "url": validated_url,
+            "pinned_ip": pinned_ip,
+            "headers": headers,
+            "timeout": timeout,
+            "max_bytes": max_bytes,
+        }
+        if body is not None:
+            req_kwargs["body"] = body
+
+        resp: HttpResponse = active_transport.request(**req_kwargs)
         if resp.status in _REDIRECT_STATUSES:
+            if current_method in {"POST", "PUT", "PATCH", "DELETE"}:
+                raise UnsafeUrlError(
+                    f"Redirect refused for write/API method {current_method} from {validated_url}"
+                )
             location = resp.headers.get("location", "").strip()
             if not location:
                 raise UnsafeUrlError(f"Redirect without Location header from {validated_url}")
@@ -264,13 +288,11 @@ def safe_fetch(
                 raise UnsafeUrlError(f"Exceeded max redirects ({max_redirects}) from {url}")
             next_url = urljoin(validated_url, location)
             next_parsed = urlparse(next_url)
-            if (
-                extra_headers
-                and "Authorization" in extra_headers
-                and next_parsed.netloc != parsed.netloc
-            ):
-                extra_headers = {
-                    k: v for k, v in extra_headers.items() if k.lower() != "authorization"
+            if next_parsed.netloc != parsed.netloc:
+                active_headers = {
+                    k: v
+                    for k, v in active_headers.items()
+                    if k.lower() not in {"authorization", "x-api-key", "x-goog-api-key"}
                 }
             if resp.status in {301, 302, 303} and current_method not in {"GET", "HEAD"}:
                 current_method = "GET"

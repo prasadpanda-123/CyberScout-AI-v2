@@ -20,6 +20,7 @@ from workers.pipeline.collectors import (
     DEPRECATED_GITHUB_SEARCH_URL,
     load_seed_rss_sources,
 )
+from workers.pipeline.config import AiPipelineConfig, load_ai_pipeline_config
 from workers.pipeline.stages import (
     STAGE_REGISTRY,
     PipelineContext,
@@ -30,6 +31,7 @@ from workers.pipeline.stages import (
 from workers.shared.audit import append_audit_entry
 from workers.shared.http_client import HttpTransport
 from workers.shared.logging_utils import configure_worker_logger
+from workers.shared.migrations import CURRENT_RUN_SCHEMA_VERSION
 from workers.shared.quota import (
     DEFAULT_MAX_RUN_READS,
     DEFAULT_MAX_RUN_WRITES,
@@ -51,6 +53,8 @@ class PipelineResult:
     batched_commits: int
     failure_rate: float = 0.0
     infra_failed: bool = False
+    raw_archive: dict[str, Any] | None = None
+    ai_budgets: dict[str, int] | None = None
 
 
 def sync_seed_rss_sources(
@@ -143,10 +147,16 @@ def run_pipeline(
     trigger: str = "cron",
     stages: Sequence[type[Stage]] = STAGE_REGISTRY,
     transport: HttpTransport | None = None,
+    config: AiPipelineConfig | None = None,
     github_token: str | None = None,
-    max_reads: int = DEFAULT_MAX_RUN_READS,
-    max_writes: int = DEFAULT_MAX_RUN_WRITES,
-    failure_rate_threshold: float = DEFAULT_FAILURE_RATE_THRESHOLD,
+    tavily_api_key: str | None = None,
+    firecrawl_api_key: str | None = None,
+    groq_api_key: str | None = None,
+    gemini_api_key: str | None = None,
+    data_repo_token: str | None = None,
+    max_reads: int | None = None,
+    max_writes: int | None = None,
+    failure_rate_threshold: float | None = None,
     now: datetime | None = None,
     logger: logging.Logger | None = None,
     on_before_batch_commit: Callable[[str], None] | None = None,
@@ -155,13 +165,37 @@ def run_pipeline(
     seed_path: Path | None = None,
 ) -> PipelineResult:
     """Execute the discovery pipeline stages with bounded Spark quota and crash resume."""
+    active_config = config or load_ai_pipeline_config(os.environ)
+    eff_max_reads = (
+        max_reads if max_reads is not None else active_config.max_reads or DEFAULT_MAX_RUN_READS
+    )
+    eff_max_writes = (
+        max_writes if max_writes is not None else active_config.max_writes or DEFAULT_MAX_RUN_WRITES
+    )
     del failure_rate_threshold
     current_time = now or datetime.now(UTC)
     run_id = f"{current_time.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     worker_log = logger or configure_worker_logger()
-    quota = QuotaSession(db, max_reads=max_reads, max_writes=max_writes)
-    resolved_token = (
+    quota = QuotaSession(db, max_reads=eff_max_reads, max_writes=eff_max_writes)
+    resolved_gh = (
         github_token if github_token is not None else os.environ.get("GITHUB_TOKEN", "")
+    ) or None
+    resolved_tavily = (
+        tavily_api_key if tavily_api_key is not None else os.environ.get("TAVILY_API_KEY", "")
+    ) or None
+    resolved_firecrawl = (
+        firecrawl_api_key
+        if firecrawl_api_key is not None
+        else os.environ.get("FIRECRAWL_API_KEY", "")
+    ) or None
+    resolved_groq = (
+        groq_api_key if groq_api_key is not None else os.environ.get("GROQ_API_KEY", "")
+    ) or None
+    resolved_gemini = (
+        gemini_api_key if gemini_api_key is not None else os.environ.get("GEMINI_API_KEY", "")
+    ) or None
+    resolved_data_tok = (
+        data_repo_token if data_repo_token is not None else os.environ.get("DATA_REPO_TOKEN", "")
     ) or None
 
     if seed_defaults:
@@ -172,8 +206,15 @@ def run_pipeline(
     run_ref = db.collection("runs").document(run_id)
     started_iso = iso_utc(current_time)
     stage_dicts: dict[str, dict[str, Any]] = {}
+    ctx: PipelineContext | None = None
 
     def _persist_run(status: str, *, finished: bool = False) -> None:
+        raw_archive_dict = (
+            ctx.raw_archive_result.to_run_dict()
+            if (ctx is not None and ctx.raw_archive_result is not None)
+            else None
+        )
+        ai_budgets_dict = dict(ctx.ai_budgets) if ctx is not None else None
         model = PipelineRun.model_validate(
             {
                 "id": run_id,
@@ -183,7 +224,9 @@ def run_pipeline(
                 "stages": stage_dicts,
                 "status": status,
                 "quota": quota.to_summary(),
-                "schemaVersion": 1,
+                "rawArchive": raw_archive_dict,
+                "aiBudgets": ai_budgets_dict,
+                "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
             }
         )
         quota.queue_set(run_ref, model.model_dump(mode="json"))
@@ -199,8 +242,14 @@ def run_pipeline(
         run_id=run_id,
         quota=quota,
         logger=worker_log,
+        config=active_config,
         transport=transport,
-        github_token=resolved_token,
+        github_token=resolved_gh,
+        tavily_api_key=resolved_tavily,
+        firecrawl_api_key=resolved_firecrawl,
+        groq_api_key=resolved_groq,
+        gemini_api_key=resolved_gemini,
+        data_repo_token=resolved_data_tok,
         now=current_time,
         on_before_batch_commit=on_before_batch_commit,
     )
@@ -319,4 +368,8 @@ def run_pipeline(
         batched_commits=quota.batched_commits,
         failure_rate=failure_rate,
         infra_failed=False,
+        raw_archive=(
+            ctx.raw_archive_result.to_run_dict() if ctx.raw_archive_result is not None else None
+        ),
+        ai_budgets=dict(ctx.ai_budgets),
     )

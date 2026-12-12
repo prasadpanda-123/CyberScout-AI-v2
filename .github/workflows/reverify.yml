@@ -1,0 +1,58 @@
+name: Reverify Verified-Free Opportunities
+
+on:
+  schedule:
+    # Daily at 02:00 UTC to re-check active items whose 14-day window has elapsed
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cyberscout-reverify
+  cancel-in-progress: false
+
+# Default least privilege: grant no token permissions unless explicitly requested per job.
+permissions: {}
+
+jobs:
+  reverify:
+    name: Re-verify Active Opportunities (14-day cycle)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && vars.PIPELINE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pipeline-dev
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install hash-pinned worker dependencies
+        run: python -m pip install --require-hashes --no-deps -r requirements-worker.lock
+
+      - name: Run 14-day re-verification worker (logs counts and IDs only)
+        env:
+          FIREBASE_WORKER_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_WORKER }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          FIRECRAWL_ENABLED: ${{ vars.FIRECRAWL_ENABLED }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT_FILE: /tmp/firebase-worker-sa.json
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_WORKER_SA" ]; then
+            echo "Missing FIREBASE_SERVICE_ACCOUNT_WORKER secret." >&2
+            exit 1
+          fi
+          if [ -z "$FIREBASE_PROJECT_ID" ]; then
+            echo "Missing FIREBASE_PROJECT_ID variable." >&2
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_WORKER_SA" > "$FIREBASE_SERVICE_ACCOUNT_FILE"
+          trap 'rm -f "$FIREBASE_SERVICE_ACCOUNT_FILE"' EXIT
+          PYTHONPATH=. python -m workers.reverify

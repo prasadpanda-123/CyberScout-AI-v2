@@ -1,0 +1,111 @@
+{
+  "description": "Pre-existing P2 (v2) Firestore documents for migration and upgrade regression testing.",
+  "opportunities": [
+    {
+      "oppId": "1111111111111111111111111111111111111111111111111111111111111111",
+      "title": "Legacy v2 Verified CTF",
+      "summary": "Verified zero-cost CTF event from v2 schema era.",
+      "category": "ctf",
+      "opportunityKind": "event",
+      "provider": "CyberCup",
+      "url": "https://ctftime.org/event/26000",
+      "tags": ["ctf"],
+      "deadline": "2027-01-15T00:00:00Z",
+      "lifecycle": "active",
+      "published": true,
+      "verifiedFree": {
+        "state": "verified",
+        "evidence": [
+          {
+            "quote": "Free registration for all teams",
+            "offset": 0,
+            "pageHash": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ],
+        "checkedAt": "2026-12-05T00:00:00Z",
+        "reason": "affirmative_free_evidence"
+      },
+      "score": 85.0,
+      "scoreBreakdown": {
+        "topicMatch": 25.0,
+        "providerReputation": 22.0,
+        "deadlineUrgency": 15.0,
+        "quality": 13.0,
+        "evidenceConfidence": 10.0
+      },
+      "priorityLabel": "Critical",
+      "qualityStatus": "approved",
+      "linkHealth": {
+        "status": "ok",
+        "consecutiveFailures": 0,
+        "httpStatus": 200,
+        "checkedAt": "2026-12-05T00:00:00Z"
+      },
+      "rawRef": null,
+      "createdAt": "2026-12-05T00:00:00Z",
+      "lastSeenAt": "2026-12-05T00:00:00Z",
+      "schemaVersion": 2
+    }
+  ],
+  "candidates": [
+    {
+      "id": "3333333333333333333333333333333333333333333333333333333333333333",
+      "url": "https://academy.example.org/v2-trial",
+      "sourceId": "rss-secgrants",
+      "state": "QUARANTINED",
+      "markdownHash": null,
+      "classification": {
+        "title": "Legacy v2 Trial Lab",
+        "category": "training",
+        "opportunityKind": "opportunity",
+        "provider": "Academy",
+        "deadline": null,
+        "summary": "7-day free trial cyber range",
+        "tags": ["training"]
+      },
+      "verification": {
+        "rule": "direct_structured_source",
+        "reason": "conditional_free",
+        "evidence": [
+          {
+            "quote": "7-day free trial cyber range",
+            "offset": 0,
+            "pageHash": "4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        ]
+      },
+      "retries": 0,
+      "lastError": null,
+      "promotedOppId": "5555555555555555555555555555555555555555555555555555555555555555",
+      "sourceScoreHint": 0.4,
+      "lease": null,
+      "schemaVersion": 2
+    }
+  ],
+  "runs": [
+    {
+      "id": "legacy-v1-run",
+      "trigger": "cron",
+      "startedAt": "2026-12-01T18:30:00Z",
+      "finishedAt": "2026-12-01T18:31:00Z",
+      "stages": {
+        "collect": {
+          "processed": 2,
+          "succeeded": 2,
+          "failed": 0,
+          "durationMs": 500,
+          "errors": []
+        }
+      },
+      "status": "completed",
+      "quota": {
+        "reads": 10,
+        "writes": 5,
+        "batchedCommits": 1,
+        "maxReads": 5000,
+        "maxWrites": 2000
+      },
+      "schemaVersion": 1
+    }
+  ]
+}

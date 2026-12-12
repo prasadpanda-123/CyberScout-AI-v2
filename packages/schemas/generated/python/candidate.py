@@ -23,6 +23,37 @@ class State(StrEnum):
     FAILED = 'FAILED'
 
 
+class Extractor(StrEnum):
+    own_fetcher = 'own_fetcher'
+    firecrawl = 'firecrawl'
+
+
+class Excerpt(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    text: Annotated[str, Field(max_length=2048, min_length=1)]
+    offset: Annotated[int, Field(ge=0)]
+
+
+class ExtractMeta(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    contentHash: Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
+    sizeBytes: Annotated[int, Field(ge=0)]
+    extractor: Extractor
+    excerpts: list[Excerpt]
+
+
+class RawRef(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    path: Annotated[str, Field(min_length=1)]
+    sha256: Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
+
+
 class Category(StrEnum):
     ctf = 'ctf'
     bounty = 'bounty'
@@ -52,6 +83,44 @@ class Classification(BaseModel):
     deadline: AwareDatetime | None = None
     summary: str | None = None
     tags: list[str] | None = None
+
+
+class Provider(StrEnum):
+    groq = 'groq'
+    gemini = 'gemini'
+    none = 'none'
+
+
+class ClassificationSafety(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    provider: Provider
+    model: str | None = None
+    injectionFlagged: bool
+    flaggedPatterns: list[str] | None = None
+    fallbackUsed: bool
+
+
+class Decision(StrEnum):
+    approved = 'approved'
+    rejected = 'rejected'
+
+
+class ByRole(StrEnum):
+    admin = 'admin'
+    editor = 'editor'
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    decision: Decision
+    reason: Annotated[str, Field(max_length=500, min_length=1)]
+    byUid: Annotated[str, Field(min_length=1)]
+    byRole: ByRole
+    at: AwareDatetime
 
 
 class EvidenceItem(BaseModel):
@@ -93,11 +162,15 @@ class Candidate(BaseModel):
     sourceId: Annotated[str, Field(min_length=1)]
     state: State
     markdownHash: Annotated[str | None, Field(pattern='^[a-f0-9]{64}$')] = None
+    extractMeta: ExtractMeta | None = None
+    rawRef: RawRef | None = None
     classification: Classification | None = None
+    classificationSafety: ClassificationSafety | None = None
+    review: Review | None = None
     verification: Verification | None = None
     retries: Annotated[int, Field(ge=0)]
     lastError: str | None = None
     promotedOppId: Annotated[str | None, Field(pattern='^[a-f0-9]{64}$')] = None
     sourceScoreHint: Annotated[float | None, Field(ge=0.0, le=1.0)] = None
     lease: Lease | None = None
-    schemaVersion: Annotated[int, Field(ge=2)]
+    schemaVersion: Annotated[int, Field(ge=3)]

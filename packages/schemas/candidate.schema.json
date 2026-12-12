@@ -36,6 +36,37 @@
       "type": ["string", "null"],
       "pattern": "^[a-f0-9]{64}$"
     },
+    "extractMeta": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["contentHash", "sizeBytes", "extractor", "excerpts"],
+      "properties": {
+        "contentHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "extractor": { "type": "string", "enum": ["own_fetcher", "firecrawl"] },
+        "excerpts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "offset"],
+            "properties": {
+              "text": { "type": "string", "minLength": 1, "maxLength": 2048 },
+              "offset": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "rawRef": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "classification": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -54,6 +85,30 @@
         "deadline": { "type": ["string", "null"], "format": "date-time" },
         "summary": { "type": "string" },
         "tags": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "classificationSafety": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["provider", "injectionFlagged", "fallbackUsed"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["groq", "gemini", "none"] },
+        "model": { "type": ["string", "null"] },
+        "injectionFlagged": { "type": "boolean" },
+        "flaggedPatterns": { "type": "array", "items": { "type": "string" } },
+        "fallbackUsed": { "type": "boolean" }
+      }
+    },
+    "review": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["decision", "reason", "byUid", "byRole", "at"],
+      "properties": {
+        "decision": { "type": "string", "enum": ["approved", "rejected"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "byUid": { "type": "string", "minLength": 1 },
+        "byRole": { "type": "string", "enum": ["admin", "editor"] },
+        "at": { "type": "string", "format": "date-time" }
       }
     },
     "verification": {
@@ -105,8 +160,8 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 2,
-      "default": 2
+      "minimum": 3,
+      "default": 3
     }
   }
 }

@@ -8,8 +8,8 @@ from typing import Any
 
 from google.cloud import firestore
 
-DEFAULT_MAX_RUN_READS = 5000
-DEFAULT_MAX_RUN_WRITES = 2000
+DEFAULT_MAX_RUN_READS = 6000
+DEFAULT_MAX_RUN_WRITES = 2500
 MAX_BATCH_OPERATIONS = 450
 
 

@@ -23,7 +23,7 @@ permissions: {}
 
 jobs:
   run-pipeline:
-    name: Run Discovery Pipeline (P2)
+    name: Run Discovery Pipeline (P2/P3)
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'schedule' &&
@@ -44,11 +44,23 @@ jobs:
       - name: Install hash-pinned worker dependencies
         run: python -m pip install --require-hashes --no-deps -r requirements-worker.lock
 
-      - name: Run P2 pipeline (logs counts and IDs only)
+      - name: Run P2/P3 pipeline (logs counts and IDs only)
         env:
           FIREBASE_WORKER_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_WORKER }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          FIRECRAWL_ENABLED: ${{ vars.FIRECRAWL_ENABLED }}
+          AI_MAX_CLASSIFICATIONS_PER_RUN: ${{ vars.AI_MAX_CLASSIFICATIONS_PER_RUN }}
+          TAVILY_MAX_QUERIES_PER_RUN: ${{ vars.TAVILY_MAX_QUERIES_PER_RUN }}
+          TAVILY_MAX_CREDITS_PER_RUN: ${{ vars.TAVILY_MAX_CREDITS_PER_RUN }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           FIREBASE_SERVICE_ACCOUNT_FILE: /tmp/firebase-worker-sa.json
           SEED_DEFAULTS: ${{ github.event.inputs.seed_defaults }}
         run: |

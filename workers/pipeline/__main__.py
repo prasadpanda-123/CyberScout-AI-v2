@@ -33,8 +33,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Seed default direct sources when Firestore sources collection is empty.",
     )
-    parser.add_argument("--max-reads", type=int, default=5000)
-    parser.add_argument("--max-writes", type=int, default=2000)
+    parser.add_argument("--max-reads", type=int, default=None)
+    parser.add_argument("--max-writes", type=int, default=None)
     parser.add_argument(
         "--failure-threshold",
         type=float,

@@ -54,10 +54,33 @@
         "maxWrites": { "type": "integer", "minimum": 1 }
       }
     },
+    "rawArchive": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["status", "compressedBytes"],
+      "properties": {
+        "status": { "type": "string", "enum": ["archived", "skipped", "failed"] },
+        "path": { "type": ["string", "null"] },
+        "sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "compressedBytes": { "type": "integer", "minimum": 0 },
+        "errorCode": { "type": ["string", "null"] }
+      }
+    },
+    "aiBudgets": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "tavilyQueries": { "type": "integer", "minimum": 0, "default": 0 },
+        "tavilyCredits": { "type": "integer", "minimum": 0, "default": 0 },
+        "aiClassifications": { "type": "integer", "minimum": 0, "default": 0 },
+        "aiFallbacks": { "type": "integer", "minimum": 0, "default": 0 },
+        "firecrawlPages": { "type": "integer", "minimum": 0, "default": 0 }
+      }
+    },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 1,
-      "default": 1
+      "minimum": 2,
+      "default": 2
     }
   }
 }
