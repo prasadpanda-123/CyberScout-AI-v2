@@ -196,7 +196,7 @@ Every rule has a unit test in the emulator (read other user's doc, escalate role
 | 3 | Classify (Groq primary, Gemini fallback) | EXTRACTED | CLASSIFIED | Section 7.4 |
 | 4 | Verify free (rule engine) | CLASSIFIED | APPROVED / REJECTED / QUARANTINED | Section 7.3 |
 | 5 | Promote | APPROVED | PROMOTED | Upsert by oppId; update `lastSeenAt` |
-| 6 | Direct collectors | none | published candidates | Priority: GitHub Search API, CTFtime API, RSS first; then GSoC, Devpost, Microsoft Learn, Outreachy, YouTube. LinkedIn stays excluded (scraping and ToS risk) |
+| 6 | Direct collectors | none | published candidates | Priority: GitHub Search API (3 split non-OR queries: `topic:bug-bounty archived:false`, `topic:ctf archived:false`, `topic:cybersecurity archived:false`; unauthenticated limit `10 req/min`, authenticated `GITHUB_TOKEN` `30 req/min`), CTFtime API, RSS first; then GSoC, Devpost, Microsoft Learn, Outreachy, YouTube. LinkedIn stays excluded (scraping and ToS risk) |
 | 7 | Normalize and dedupe | any | normalized | ISO dates, taxonomy mapping, HTML stripping, URL hash plus fuzzy title/provider match |
 | 8 | Enrich | normalized | scored | Quality score, lifecycle, link check, additive score with stored breakdown |
 | 9 | Publish | scored | snapshots | Rebuild affected `feed_snapshots`, bump `feed_version` |

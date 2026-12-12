@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib
 import io
+import json
 import logging
 import os
 import socket
@@ -16,14 +19,21 @@ import pytest
 import yaml
 
 from packages.schemas.generated.python import FeedSeedConfig, Opportunity, PipelineRun, SourceConfig
-from workers.pipeline.collectors import COLLECTOR_ORDER, collect_source, load_seed_rss_sources
+from workers.pipeline.__main__ import resolve_exit_code
+from workers.pipeline.collectors import (
+    COLLECTOR_ORDER,
+    DEFAULT_SEED_SOURCES,
+    DEPRECATED_GITHUB_SEARCH_URL,
+    collect_source,
+    load_seed_rss_sources,
+)
 from workers.pipeline.normalize import (
     canonicalize_url,
     deterministic_id,
     is_fuzzy_duplicate,
     to_snapshot_summary,
 )
-from workers.pipeline.runner import run_pipeline
+from workers.pipeline.runner import PipelineResult, run_pipeline
 from workers.shared.audit import verify_audit_chain
 from workers.shared.firestore_client import get_firestore_client
 from workers.shared.honesty import (
@@ -43,6 +53,7 @@ from workers.shared.http_client import (
     validate_public_url,
 )
 from workers.shared.logging_utils import configure_worker_logger
+from workers.shared.migrations import migrate_candidate, migrate_opportunity
 from workers.shared.quota import QuotaExceededError, QuotaSession
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -203,7 +214,11 @@ def _default_fixture_transport() -> RecordedFixtureTransport:
         {
             "https://api.github.com/search/repositories?q=topic:ctf": HttpResponse(
                 status=200,
-                headers={"etag": '"gh-v1"', "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT"},
+                headers={
+                    "etag": '"gh-v1"',
+                    "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT",
+                    "x-ratelimit-remaining": "28",
+                },
                 body=gh_bytes,
                 final_url="https://api.github.com/search/repositories?q=topic:ctf",
                 etag='"gh-v1"',
@@ -369,7 +384,7 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
     assert len(list(db.collection("runs").stream())) == 1
     crashed_run = list(db.collection("runs").stream())[0].to_dict()
     assert crashed_run is not None
-    assert crashed_run["status"] == "partial"
+    assert crashed_run["status"] == "failed"
 
     # Simulate an orphaned unexpired lease left behind by the crashed run on one APPROVED
     # candidate: resume must reclaim dead-run leases immediately without waiting 15 minutes.
@@ -400,7 +415,7 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
         github_token="ghp_testSecretToken_ShouldNeverLog",
         logger=logger,
     )
-    assert resumed.status == "succeeded"
+    assert resumed.status == "completed"
     assert resumed.writes <= 2000
     assert resumed.reads <= 5000
 
@@ -485,7 +500,7 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
         github_token="ghp_testSecretToken_ShouldNeverLog",
         logger=logger,
     )
-    assert rerun.status == "succeeded"
+    assert rerun.status == "completed"
     assert len(list(db.collection("opportunities").stream())) == 13
     assert db.collection("meta").document("feed_version").get().to_dict()["version"] == 1
     # Verify If-None-Match was actually sent on conditional re-run
@@ -496,12 +511,15 @@ def test_full_pipeline_priority_publish_snapshots_crash_resume_and_idempotent_re
     ]
     assert any("If-None-Match" in h for h in get_headers)
 
-    # Verify public CI logs contain counts/IDs only and zero secrets/emails/HTML
+    # Verify public CI logs contain counts/IDs/telemetry only and zero secrets/emails/HTML
     logs = log_stream.getvalue()
     assert "ghp_testSecretToken_ShouldNeverLog" not in logs
     assert "<p>" not in logs
     assert "PIPELINE_ENABLED" not in logs
     assert "@" not in logs
+    assert '"rate_limit_remaining":28' in logs
+    assert '"total_count":11' in logs
+    assert '"archived":1' in logs
     assert list(COLLECTOR_ORDER) == ["github", "ctftime", "rss"]
 
 
@@ -556,7 +574,7 @@ def test_write_budget_250_items_within_2000_writes_and_5000_reads(
     )
 
     res = run_pipeline(db, trigger="manual", transport=transport)
-    assert res.status == "succeeded"
+    assert res.status == "completed"
     assert res.writes <= 2000
     assert res.reads <= 5000
     assert res.batched_commits >= 3
@@ -779,3 +797,255 @@ def test_honesty_guard_github_kinds_and_feeds_seed_config(
     )
     with pytest.raises(UnsafeUrlError):
         load_seed_rss_sources(blocked_seed)
+
+
+def test_legacy_v1_migration_and_full_pipeline_preseeded_emulator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Run against pre-existing v1 Firestore docs cleanly with snapshot rebuild & idempotence."""
+    _require_emulator_or_skip()
+    _clear_pipeline_collections()
+    monkeypatch.setattr("workers.shared.http_client.socket.getaddrinfo", _public_resolver)
+
+    legacy = json.loads((FIXTURES_DIR / "legacy_v1_docs.json").read_text("utf-8"))
+    page_md = str(legacy["valid_markdown_page"])
+    md_hash = hashlib.sha256(page_md.encode("utf-8")).hexdigest()
+
+    # 1. Pure migration unit checks
+    failing_ctf = legacy["opportunities"][0]
+    res_ctf = migrate_opportunity(failing_ctf)
+    assert res_ctf.doc["schemaVersion"] == 2
+    assert res_ctf.doc["opportunityKind"] == "event"
+    assert res_ctf.doc["verifiedFree"]["state"] == "unverified"
+    assert res_ctf.doc["verifiedFree"]["evidence"] == []
+    assert res_ctf.doc["scoreBreakdown"]["evidenceConfidence"] == 0.0
+
+    # Legacy verified_free WITH matching markdown evidence upgrades cleanly to 'verified'
+    verified_legacy = {
+        **failing_ctf,
+        "verifiedFree": {
+            "state": "verified_free",
+            "evidence": [
+                {
+                    "quote": "Verified zero-cost registration fee",
+                    "offset": 35,
+                    "pageHash": md_hash,
+                }
+            ],
+            "checkedAt": "2026-12-01T00:00:00Z",
+            "reason": "verified_evidence",
+        },
+    }
+    res_verified = migrate_opportunity(verified_legacy, page_markdown=page_md)
+    assert res_verified.doc["verifiedFree"]["state"] == "verified"
+    assert len(res_verified.doc["verifiedFree"]["evidence"]) == 1
+
+    # Unknown enum quarantines cleanly with reason code and published=False
+    bad_enum_doc = legacy["opportunities"][2]
+    res_bad = migrate_opportunity(bad_enum_doc)
+    assert res_bad.quarantined is True
+    assert res_bad.doc["published"] is False
+    assert res_bad.doc["qualityStatus"] == "quarantined"
+    assert any(r.startswith("unknown_enum:") for r in res_bad.reasons)
+
+    # 2. Seed emulator DB with legacy v1 docs, stale verified_free snapshot, & deprecated GH query
+    db = get_firestore_client()
+    for doc_data in legacy["opportunities"]:
+        db.collection("opportunities").document(doc_data["oppId"]).set(doc_data)
+    for cand_data in legacy["candidates"]:
+        db.collection("candidates").document(cand_data["id"]).set(cand_data)
+    db.collection("feed_snapshots").document("shard_0").set(
+        {
+            "shardIndex": 0,
+            "version": 1,
+            "count": 1,
+            "items": [{"oppId": failing_ctf["oppId"], "verifiedFreeState": "verified_free"}],
+        }
+    )
+    db.collection("sources").document("github-cyber-opps").set(
+        {
+            "id": "github-cyber-opps",
+            "type": "github",
+            "enabled": True,
+            "robotsOk": True,
+            "successRate": 1.0,
+            "feedUrl": DEPRECATED_GITHUB_SEARCH_URL,
+            "schemaVersion": 1,
+        }
+    )
+    db.collection("sources").document("ctftime-upcoming").set(
+        {
+            "id": "ctftime-upcoming",
+            "type": "ctftime",
+            "enabled": True,
+            "robotsOk": True,
+            "successRate": 1.0,
+            "feedUrl": "https://ctftime.org/api/v1/events/?limit=25",
+            "schemaVersion": 1,
+        }
+    )
+
+    # Dry-run migration prints counts only and writes 0 documents
+    mig_mod = importlib.import_module("migrations.001_migrate_v1_to_v2")
+    dry = mig_mod.run_migration(db, apply=False)
+    assert dry["dryRun"] is True
+    assert dry["writes"] == 0
+    assert dry["collections"]["opportunities"]["needsMigration"] == 3
+    assert dry["collections"]["opportunities"]["downgradedClaims"] >= 2
+    assert dry["collections"]["candidates"]["needsMigration"] == 1
+
+    # 3. Run full pipeline WITHOUT applying batch migration first: read-time migration saves run!
+    gh_bytes = (FIXTURES_DIR / "github_search_sample.json").read_bytes()
+    ctf_bytes = (FIXTURES_DIR / "ctftime_events_sample.json").read_bytes()
+    transport = RecordedFixtureTransport(
+        {
+            s["feedUrl"]: HttpResponse(
+                status=200,
+                headers={"x-ratelimit-remaining": "25"},
+                body=gh_bytes if s["type"] == "github" else ctf_bytes,
+                final_url=s["feedUrl"],
+            )
+            for s in DEFAULT_SEED_SOURCES
+        }
+    )
+
+    res = run_pipeline(db, trigger="manual", transport=transport)
+    assert res.status == "completed_with_errors"  # unknown-enum legacy doc quarantined cleanly
+    assert "unknown_enum:" in json.dumps(res.stages["promote"]["errors"])
+
+    # Legacy broken query disabled and replaced cleanly with the 3 working GitHub sources
+    old_gh = db.collection("sources").document("github-cyber-opps").get().to_dict()
+    assert old_gh is not None and old_gh["enabled"] is False
+    for sid in ("github-cyber-programs", "github-ctf-events", "github-cyber-resources"):
+        assert db.collection("sources").document(sid).get().exists
+
+    # All opportunities & candidates upgraded to schemaVersion 2; zero legacy/unevidenced claims
+    for snap in db.collection("opportunities").stream():
+        d = snap.to_dict() or {}
+        Opportunity.model_validate(d)
+        assert d["schemaVersion"] == 2
+        assert d["verifiedFree"]["state"] != "verified_free"
+        if d["verifiedFree"]["state"] == "verified":
+            assert can_claim_verified_free(d["verifiedFree"])
+    for snap in db.collection("candidates").stream():
+        assert (snap.to_dict() or {})["schemaVersion"] == 2
+
+    bad_doc = db.collection("opportunities").document(bad_enum_doc["oppId"]).get().to_dict()
+    assert bad_doc is not None
+    assert bad_doc["published"] is False
+    assert bad_doc["qualityStatus"] == "quarantined"
+
+    # Rebuilt feed_snapshots contain ZERO 'verified_free' or unevidenced 'verified'
+    snap_meta = db.collection("feed_snapshots").document("meta").get().to_dict()
+    assert snap_meta is not None and snap_meta["schemaVersion"] == 2
+    for snap in db.collection("feed_snapshots").stream():
+        if snap.id == "meta":
+            continue
+        for item in (snap.to_dict() or {}).get("items", []):
+            assert item["verifiedFreeState"] != "verified_free"
+            assert item["verifiedBadge"] is None
+
+    # 4. Re-run idempotently: zero duplicates
+    opp_count_before = len(list(db.collection("opportunities").stream()))
+    rerun = run_pipeline(db, trigger="cron", transport=transport)
+    assert rerun.status == "completed"
+    assert len(list(db.collection("opportunities").stream())) == opp_count_before
+
+
+def test_per_item_isolation_and_failure_threshold_exit_codes() -> None:
+    assert resolve_exit_code(
+        PipelineResult("r1", "completed", {}, 1, 1, 1, failure_rate=0.0, infra_failed=False), 0.20
+    ) == 0
+    assert resolve_exit_code(
+        PipelineResult(
+            "r2", "completed_with_errors", {}, 1, 1, 1, failure_rate=0.15, infra_failed=False
+        ),
+        0.20,
+    ) == 0
+    assert resolve_exit_code(
+        PipelineResult(
+            "r3", "completed_with_errors", {}, 1, 1, 1, failure_rate=0.25, infra_failed=False
+        ),
+        0.20,
+    ) == 1
+    assert resolve_exit_code(
+        PipelineResult("r4", "failed", {}, 1, 1, 1, failure_rate=0.0, infra_failed=True), 0.20
+    ) == 1
+
+    mig = migrate_candidate(
+        {
+            "id": "5" * 64,
+            "url": "https://example.org/c",
+            "sourceId": "github-search",
+            "state": "WEIRD_UNKNOWN_STATE",
+            "retries": 0,
+            "schemaVersion": 1,
+        }
+    )
+    assert mig.quarantined is True and mig.doc["state"] == "QUARANTINED"
+    assert mig.doc["schemaVersion"] == 2
+
+    # Direct PublishStage isolation: unevidenced 'verified' is quarantined, valid item publishes
+    from workers.pipeline.stages import PipelineContext, PublishStage
+
+    stage = PublishStage()
+    good_id = "6" * 64
+    bad_id = "7" * 64
+    base_fields = {
+        "title": "Sample CTF",
+        "category": "ctf",
+        "opportunityKind": "event",
+        "provider": "CTFOrg",
+        "url": "https://ctftime.org/event/1",
+        "lifecycle": "active",
+        "published": True,
+        "score": 60.0,
+        "scoreBreakdown": {
+            "topicMatch": 20.0,
+            "providerReputation": 22.0,
+            "deadlineUrgency": 10.0,
+            "quality": 8.0,
+            "evidenceConfidence": 0.0,
+        },
+        "priorityLabel": "High",
+        "qualityStatus": "approved",
+        "linkHealth": {
+            "status": "ok",
+            "consecutiveFailures": 0,
+            "httpStatus": 200,
+            "checkedAt": "2026-12-12T00:00:00Z",
+        },
+        "lastSeenAt": "2026-12-12T00:00:00Z",
+        "schemaVersion": 2,
+    }
+    good_opp = {
+        **base_fields,
+        "oppId": good_id,
+        "verifiedFree": {
+            "state": "unverified",
+            "evidence": [],
+            "checkedAt": "2026-12-12T00:00:00Z",
+        },
+    }
+    unevidenced_verified_opp = {
+        **base_fields,
+        "oppId": bad_id,
+        "verifiedFree": {
+            "state": "verified",
+            "evidence": [],
+            "checkedAt": "2026-12-12T00:00:00Z",
+        },
+    }
+    dummy_ctx = PipelineContext(
+        run_id="r-test",
+        quota=QuotaSession(db=None),  # type: ignore[arg-type]
+        logger=configure_worker_logger("cyberscout.worker.pubtest"),
+    )
+    outcomes = stage.process(dummy_ctx, [good_opp, unevidenced_verified_opp])
+    assert outcomes["processed"] == 2
+    assert outcomes["succeeded"] == 1
+    assert outcomes["failed"] == 1
+    assert len(outcomes["default_shards"][0]) == 1
+    assert outcomes["default_shards"][0][0]["oppId"] == good_id
+    quarantined_updates = [u for u in outcomes["visibility_updates"] if u["oppId"] == bad_id]
+    assert quarantined_updates and quarantined_updates[0]["published"] is False

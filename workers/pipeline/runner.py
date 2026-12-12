@@ -15,7 +15,11 @@ from typing import Any
 from google.cloud import firestore
 
 from packages.schemas.generated.python import PipelineRun
-from workers.pipeline.collectors import DEFAULT_SEED_SOURCES, load_seed_rss_sources
+from workers.pipeline.collectors import (
+    DEFAULT_SEED_SOURCES,
+    DEPRECATED_GITHUB_SEARCH_URL,
+    load_seed_rss_sources,
+)
 from workers.pipeline.stages import (
     STAGE_REGISTRY,
     PipelineContext,
@@ -32,6 +36,8 @@ from workers.shared.quota import (
     QuotaSession,
 )
 
+DEFAULT_FAILURE_RATE_THRESHOLD = 0.20
+
 
 @dataclass(frozen=True)
 class PipelineResult:
@@ -43,6 +49,8 @@ class PipelineResult:
     reads: int
     writes: int
     batched_commits: int
+    failure_rate: float = 0.0
+    infra_failed: bool = False
 
 
 def sync_seed_rss_sources(
@@ -50,18 +58,35 @@ def sync_seed_rss_sources(
     quota: QuotaSession | None = None,
     seed_path: Path | None = None,
 ) -> int:
-    """Sync enabled RSS entries from feeds.seed.json into Firestore sources when missing."""
+    """Sync enabled RSS entries from feeds.seed.json and fix deprecated GitHub seed query."""
     seed_feeds = load_seed_rss_sources(seed_path)
-    if not seed_feeds:
-        return 0
     added = 0
     if quota is not None:
-        existing_ids = {s.id for s in quota.stream_collection(db.collection("sources"))}
+        existing_snaps = quota.stream_collection(db.collection("sources"))
+        existing_map = {s.id: (s.to_dict() or {}) for s in existing_snaps}
+        legacy_gh = existing_map.get("github-cyber-opps")
+        if (
+            legacy_gh
+            and legacy_gh.get("enabled")
+            and str(legacy_gh.get("feedUrl") or "") == DEPRECATED_GITHUB_SEARCH_URL
+        ):
+            quota.queue_update(
+                db.collection("sources").document("github-cyber-opps"),
+                {"enabled": False, "lastError": "deprecated_query_replaced"},
+            )
+            for src in DEFAULT_SEED_SOURCES:
+                if src["type"] == "github" and src["id"] not in existing_map:
+                    quota.queue_set(db.collection("sources").document(str(src["id"])), dict(src))
+                    added += 1
         for src in seed_feeds:
-            if src["id"] not in existing_ids:
+            if src["id"] not in existing_map:
                 quota.queue_set(db.collection("sources").document(str(src["id"])), src)
                 added += 1
-        if added:
+        if added or (
+            legacy_gh
+            and legacy_gh.get("enabled")
+            and str(legacy_gh.get("feedUrl") or "") == DEPRECATED_GITHUB_SEARCH_URL
+        ):
             quota.flush()
         return added
 
@@ -86,6 +111,7 @@ def seed_default_sources_if_empty(
     if quota is not None:
         existing = quota.stream_collection(db.collection("sources"))
         if existing:
+            sync_seed_rss_sources(db, quota=quota, seed_path=seed_path)
             return 0
         for src in combined:
             quota.queue_set(db.collection("sources").document(str(src["id"])), dict(src))
@@ -102,6 +128,15 @@ def seed_default_sources_if_empty(
     return len(combined)
 
 
+def _compute_max_failure_rate(stage_dicts: dict[str, dict[str, Any]]) -> float:
+    rates = [
+        float(s["failed"]) / float(s["processed"])
+        for s in stage_dicts.values()
+        if int(s.get("processed", 0)) > 0
+    ]
+    return round(max(rates, default=0.0), 4)
+
+
 def run_pipeline(
     db: firestore.Client,
     *,
@@ -111,6 +146,7 @@ def run_pipeline(
     github_token: str | None = None,
     max_reads: int = DEFAULT_MAX_RUN_READS,
     max_writes: int = DEFAULT_MAX_RUN_WRITES,
+    failure_rate_threshold: float = DEFAULT_FAILURE_RATE_THRESHOLD,
     now: datetime | None = None,
     logger: logging.Logger | None = None,
     on_before_batch_commit: Callable[[str], None] | None = None,
@@ -119,6 +155,7 @@ def run_pipeline(
     seed_path: Path | None = None,
 ) -> PipelineResult:
     """Execute the discovery pipeline stages with bounded Spark quota and crash resume."""
+    del failure_rate_threshold
     current_time = now or datetime.now(UTC)
     run_id = f"{current_time.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     worker_log = logger or configure_worker_logger()
@@ -203,7 +240,7 @@ def run_pipeline(
             if on_after_stage:
                 on_after_stage(stage.name)
     except Exception as exc:
-        fail_status = "partial" if completed_count > 0 else "failed"
+        fail_status = "failed"
         try:
             append_audit_entry(
                 db,
@@ -239,15 +276,17 @@ def run_pipeline(
         )
         raise
 
-    final_status = "partial" if any_stage_failed else "succeeded"
+    failure_rate = _compute_max_failure_rate(stage_dicts)
+    final_status = "completed_with_errors" if any_stage_failed else "completed"
     append_audit_entry(
         db,
         actor="worker:pipeline",
         action="pipeline.run",
         target=f"runs/{run_id}",
-        outcome="success" if final_status == "succeeded" else "failure",
+        outcome="success" if final_status == "completed" else "failure",
         metadata={
             "status": final_status,
+            "failureRate": failure_rate,
             "reads": quota.reads,
             "writes": quota.writes,
             "batchedCommits": quota.batched_commits,
@@ -264,6 +303,7 @@ def run_pipeline(
             "run_id": run_id,
             "status": final_status,
             "counts": {
+                "failure_rate": failure_rate,
                 "reads": quota.reads,
                 "writes": quota.writes,
                 "batched_commits": quota.batched_commits,
@@ -277,4 +317,6 @@ def run_pipeline(
         reads=quota.reads,
         writes=quota.writes,
         batched_commits=quota.batched_commits,
+        failure_rate=failure_rate,
+        infra_failed=False,
     )

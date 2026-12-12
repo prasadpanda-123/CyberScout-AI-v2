@@ -33,20 +33,52 @@ from workers.shared.http_client import (
 COLLECTOR_ORDER: tuple[str, ...] = ("github", "ctftime", "rss")
 DEFAULT_FEED_SEED_PATH = Path(__file__).resolve().parent.parent.parent / "feeds.seed.json"
 
-DEFAULT_GITHUB_SEARCH_URL = (
+DEPRECATED_GITHUB_SEARCH_URL = (
     "https://api.github.com/search/repositories"
     "?q=topic:ctf+OR+topic:bug-bounty+OR+topic:cybersecurity+free&sort=updated&order=desc&per_page=25"
+)
+DEFAULT_GITHUB_PROGRAMS_URL = (
+    "https://api.github.com/search/repositories"
+    "?q=topic:bug-bounty+archived:false&sort=updated&order=desc&per_page=15"
+)
+DEFAULT_GITHUB_EVENTS_URL = (
+    "https://api.github.com/search/repositories"
+    "?q=topic:ctf+archived:false&sort=updated&order=desc&per_page=15"
+)
+DEFAULT_GITHUB_RESOURCES_URL = (
+    "https://api.github.com/search/repositories"
+    "?q=topic:cybersecurity+archived:false&sort=updated&order=desc&per_page=15"
 )
 DEFAULT_CTFTIME_EVENTS_URL = "https://ctftime.org/api/v1/events/?limit=25"
 DEFAULT_SEED_SOURCES: tuple[dict[str, Any], ...] = (
     {
-        "id": "github-cyber-opps",
+        "id": "github-cyber-programs",
         "type": "github",
         "enabled": True,
         "robotsOk": True,
         "successRate": 1.0,
         "consecutiveFailureDays": 0,
-        "feedUrl": DEFAULT_GITHUB_SEARCH_URL,
+        "feedUrl": DEFAULT_GITHUB_PROGRAMS_URL,
+        "schemaVersion": 1,
+    },
+    {
+        "id": "github-ctf-events",
+        "type": "github",
+        "enabled": True,
+        "robotsOk": True,
+        "successRate": 1.0,
+        "consecutiveFailureDays": 0,
+        "feedUrl": DEFAULT_GITHUB_EVENTS_URL,
+        "schemaVersion": 1,
+    },
+    {
+        "id": "github-cyber-resources",
+        "type": "github",
+        "enabled": True,
+        "robotsOk": True,
+        "successRate": 1.0,
+        "consecutiveFailureDays": 0,
+        "feedUrl": DEFAULT_GITHUB_RESOURCES_URL,
         "schemaVersion": 1,
     },
     {
@@ -111,7 +143,7 @@ def load_seed_rss_sources(seed_path: Path | None = None) -> list[dict[str, Any]]
 
 @dataclass
 class CollectOutcome:
-    """Outcome of polling one configured source."""
+    """Outcome of polling one configured source (counts and error codes only)."""
 
     source_id: str
     source_type: str
@@ -121,6 +153,17 @@ class CollectOutcome:
     error: str | None = None
     etag: str | None = None
     last_modified: str | None = None
+    http_status: int | None = None
+    rate_limit_remaining: int | None = None
+    api_total_count: int | None = None
+    filtered_counts: dict[str, int] = field(
+        default_factory=lambda: {
+            "archived": 0,
+            "disabled": 0,
+            "not_matching": 0,
+            "duplicate": 0,
+        }
+    )
     items: list[CollectedItem] = field(default_factory=list)
 
 
@@ -194,13 +237,27 @@ def _safe_candidate(
     )
 
 
-def _parse_github_items(raw_body: bytes, source_id: str) -> list[CollectedItem]:
+def _empty_filtered() -> dict[str, int]:
+    return {"archived": 0, "disabled": 0, "not_matching": 0, "duplicate": 0}
+
+
+def _parse_github_items(
+    raw_body: bytes, source_id: str
+) -> tuple[list[CollectedItem], int, dict[str, int]]:
     data = json.loads(raw_body.decode("utf-8"))
+    api_total = int(data.get("total_count") or 0)
+    filtered = _empty_filtered()
     out: list[CollectedItem] = []
+    seen_ids: set[str] = set()
     for repo in data.get("items", []):
         if not isinstance(repo, dict):
+            filtered["not_matching"] += 1
             continue
-        if repo.get("archived") or repo.get("disabled"):
+        if repo.get("archived"):
+            filtered["archived"] += 1
+            continue
+        if repo.get("disabled"):
+            filtered["disabled"] += 1
             continue
         html_url = str(repo.get("html_url") or "").strip()
         full_name = str(repo.get("full_name") or repo.get("name") or "").strip()
@@ -223,23 +280,35 @@ def _parse_github_items(raw_body: bytes, source_id: str) -> list[CollectedItem]:
             tags=topics,
             source_score_hint=hint,
         )
-        if item is not None:
-            out.append(item)
-    return out
+        if item is None:
+            filtered["not_matching"] += 1
+            continue
+        if item.candidate_id in seen_ids:
+            filtered["duplicate"] += 1
+            continue
+        seen_ids.add(item.candidate_id)
+        out.append(item)
+    return out, api_total, filtered
 
 
-def _parse_ctftime_items(raw_body: bytes, source_id: str) -> list[CollectedItem]:
+def _parse_ctftime_items(
+    raw_body: bytes, source_id: str
+) -> tuple[list[CollectedItem], int, dict[str, int]]:
     data = json.loads(raw_body.decode("utf-8"))
+    filtered = _empty_filtered()
     if not isinstance(data, list):
-        return []
+        return [], 0, filtered
     out: list[CollectedItem] = []
+    seen_ids: set[str] = set()
     for event in data:
         if not isinstance(event, dict):
+            filtered["not_matching"] += 1
             continue
         restrictions = str(event.get("restrictions") or "").strip()
         if restrictions and restrictions.lower() not in {"open", "none", "free"}:
             # Skip restricted or fee-gated competitions unless clearly open
             if "paid" in restrictions.lower() or "fee" in restrictions.lower():
+                filtered["not_matching"] += 1
                 continue
         url = str(event.get("ctftime_url") or event.get("url") or "").strip()
         title = str(event.get("title") or "").strip()
@@ -271,9 +340,15 @@ def _parse_ctftime_items(raw_body: bytes, source_id: str) -> list[CollectedItem]
             tags=["ctf", fmt.lower()],
             source_score_hint=hint,
         )
-        if item is not None:
-            out.append(item)
-    return out
+        if item is None:
+            filtered["not_matching"] += 1
+            continue
+        if item.candidate_id in seen_ids:
+            filtered["duplicate"] += 1
+            continue
+        seen_ids.add(item.candidate_id)
+        out.append(item)
+    return out, len(data), filtered
 
 
 def _child_text(elem: ET.Element, *tag_names: str) -> str:
@@ -286,7 +361,7 @@ def _child_text(elem: ET.Element, *tag_names: str) -> str:
 
 def _parse_rss_or_atom_items(
     raw_body: bytes, source_id: str, feed_url: str
-) -> list[CollectedItem]:
+) -> tuple[list[CollectedItem], int, dict[str, int]]:
     text = raw_body.decode("utf-8", errors="replace")
     upper_head = text[:2048].upper()
     if "<!DOCTYPE" in upper_head or "<!ENTITY" in upper_head:
@@ -294,7 +369,9 @@ def _parse_rss_or_atom_items(
     root = ET.fromstring(text)  # noqa: S314
     feed_host = (urlparse(feed_url).hostname or "RSS Feed").strip()
 
+    filtered = _empty_filtered()
     out: list[CollectedItem] = []
+    seen_ids: set[str] = set()
     # Support RSS 2.0 (<channel>/<item>) and Atom (<entry>)
     channel_title = ""
     root_local = root.tag.rsplit("}", 1)[-1].lower()
@@ -348,9 +425,20 @@ def _parse_rss_or_atom_items(
             tags=tags,
             source_score_hint=0.4,
         )
-        if item is not None:
-            out.append(item)
-    return out
+        if item is None:
+            filtered["not_matching"] += 1
+            continue
+        if item.candidate_id in seen_ids:
+            filtered["duplicate"] += 1
+            continue
+        seen_ids.add(item.candidate_id)
+        out.append(item)
+    return out, len(entries), filtered
+
+
+def _parse_rate_limit_remaining(headers: dict[str, str]) -> int | None:
+    raw = str(headers.get("x-ratelimit-remaining") or "").strip()
+    return int(raw) if raw.isdigit() else None
 
 
 def collect_source(
@@ -411,6 +499,7 @@ def collect_source(
             error=type(exc).__name__,
         )
 
+    rate_rem = _parse_rate_limit_remaining(resp.headers)
     if resp.not_modified:
         return CollectOutcome(
             source_id=source_id,
@@ -420,6 +509,8 @@ def collect_source(
             ok=True,
             etag=resp.etag or source.get("etag"),
             last_modified=resp.last_modified or source.get("lastModified"),
+            http_status=resp.status,
+            rate_limit_remaining=rate_rem,
         )
 
     if resp.status < 200 or resp.status >= 300:
@@ -429,15 +520,17 @@ def collect_source(
             robots_ok=True,
             ok=False,
             error=f"http_{resp.status}",
+            http_status=resp.status,
+            rate_limit_remaining=rate_rem,
         )
 
     try:
         if source_type == "github":
-            items = _parse_github_items(resp.body, source_id)
+            items, api_total, filtered = _parse_github_items(resp.body, source_id)
         elif source_type == "ctftime":
-            items = _parse_ctftime_items(resp.body, source_id)
+            items, api_total, filtered = _parse_ctftime_items(resp.body, source_id)
         elif source_type == "rss":
-            items = _parse_rss_or_atom_items(resp.body, source_id, feed_url)
+            items, api_total, filtered = _parse_rss_or_atom_items(resp.body, source_id, feed_url)
         else:
             return CollectOutcome(
                 source_id=source_id,
@@ -445,6 +538,8 @@ def collect_source(
                 robots_ok=True,
                 ok=False,
                 error=f"unsupported_collector_{source_type}",
+                http_status=resp.status,
+                rate_limit_remaining=rate_rem,
             )
     except Exception as exc:
         return CollectOutcome(
@@ -453,6 +548,8 @@ def collect_source(
             robots_ok=True,
             ok=False,
             error=type(exc).__name__,
+            http_status=resp.status,
+            rate_limit_remaining=rate_rem,
         )
 
     return CollectOutcome(
@@ -462,5 +559,9 @@ def collect_source(
         ok=True,
         etag=resp.etag,
         last_modified=resp.last_modified,
+        http_status=resp.status,
+        rate_limit_remaining=rate_rem,
+        api_total_count=api_total,
+        filtered_counts=filtered,
         items=items,
     )

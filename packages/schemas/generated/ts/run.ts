@@ -21,7 +21,7 @@ export interface PipelineRun {
       errors?: string[];
     };
   };
-  status: 'running' | 'succeeded' | 'failed' | 'partial';
+  status: 'running' | 'completed' | 'completed_with_errors' | 'failed';
   quota?: {
     reads: number;
     writes: number;

@@ -100,4 +100,4 @@ class Candidate(BaseModel):
     promotedOppId: Annotated[str | None, Field(pattern='^[a-f0-9]{64}$')] = None
     sourceScoreHint: Annotated[float | None, Field(ge=0.0, le=1.0)] = None
     lease: Lease | None = None
-    schemaVersion: Annotated[int, Field(ge=1)]
+    schemaVersion: Annotated[int, Field(ge=2)]

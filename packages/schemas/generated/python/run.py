@@ -31,9 +31,9 @@ class Stages(BaseModel):
 
 class Status(StrEnum):
     running = 'running'
-    succeeded = 'succeeded'
+    completed = 'completed'
+    completed_with_errors = 'completed_with_errors'
     failed = 'failed'
-    partial = 'partial'
 
 
 class Quota(BaseModel):

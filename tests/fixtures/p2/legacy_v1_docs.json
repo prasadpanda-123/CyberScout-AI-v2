@@ -1,0 +1,155 @@
+{
+  "valid_markdown_page": "Official Open Cyber Challenge Grant — Verified zero-cost registration fee for all participants.",
+  "opportunities": [
+    {
+      "oppId": "1111111111111111111111111111111111111111111111111111111111111111",
+      "title": "Legacy Failing Direct CTF Doc",
+      "summary": "Legacy direct collector doc missing opportunityKind and carrying verified_free without markdown evidence.",
+      "category": "ctf",
+      "provider": "CTFOrg",
+      "url": "https://ctftime.org/event/99001",
+      "tags": ["ctf"],
+      "deadline": "2027-06-01T00:00:00Z",
+      "lifecycle": "active",
+      "published": true,
+      "verifiedFree": {
+        "state": "verified_free",
+        "evidence": [
+          {
+            "quote": "Legacy snippet without stored page markdown",
+            "offset": 0,
+            "pageHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "checkedAt": "2026-12-01T00:00:00Z",
+        "reason": "direct_source"
+      },
+      "score": 68.0,
+      "scoreBreakdown": {
+        "topicMatch": 20.0,
+        "providerReputation": 22.0,
+        "deadlineUrgency": 10.0,
+        "quality": 11.0,
+        "evidenceConfidence": 5.0
+      },
+      "priorityLabel": "High",
+      "qualityStatus": "approved",
+      "linkHealth": {
+        "status": "ok",
+        "consecutiveFailures": 0,
+        "httpStatus": 200,
+        "checkedAt": "2026-12-01T00:00:00Z"
+      },
+      "createdAt": "2026-12-01T00:00:00Z",
+      "lastSeenAt": "2026-12-01T00:00:00Z",
+      "schemaVersion": 1
+    },
+    {
+      "oppId": "2222222222222222222222222222222222222222222222222222222222222222",
+      "title": "Legacy GitHub Repo Missing Kind",
+      "summary": "Legacy GitHub repository missing opportunityKind.",
+      "category": "training",
+      "provider": "OldSecOrg",
+      "url": "https://github.com/OldSecOrg/legacy-labs",
+      "tags": ["security"],
+      "deadline": null,
+      "lifecycle": "active",
+      "published": true,
+      "verifiedFree": {
+        "state": "verified_free",
+        "evidence": [],
+        "checkedAt": "2026-12-01T00:00:00Z"
+      },
+      "score": 52.0,
+      "scoreBreakdown": {
+        "topicMatch": 17.0,
+        "providerReputation": 18.0,
+        "deadlineUrgency": 8.0,
+        "quality": 9.0,
+        "evidenceConfidence": 0.0
+      },
+      "priorityLabel": "Medium",
+      "qualityStatus": "approved",
+      "linkHealth": {
+        "status": "ok",
+        "consecutiveFailures": 0,
+        "httpStatus": 200,
+        "checkedAt": "2026-12-01T00:00:00Z"
+      },
+      "createdAt": "2026-12-01T00:00:00Z",
+      "lastSeenAt": "2026-12-01T00:00:00Z",
+      "schemaVersion": 1
+    },
+    {
+      "oppId": "3333333333333333333333333333333333333333333333333333333333333333",
+      "title": "Legacy Unknown Enum Opportunity",
+      "summary": "Corrupt legacy enum should quarantine cleanly instead of crashing.",
+      "category": "bogus_legacy_category",
+      "opportunityKind": "weird_kind",
+      "provider": "OddOrg",
+      "url": "https://odd.example.org/item",
+      "tags": [],
+      "deadline": null,
+      "lifecycle": "active",
+      "published": true,
+      "verifiedFree": {
+        "state": "verified_free",
+        "evidence": [],
+        "checkedAt": "2026-12-01T00:00:00Z"
+      },
+      "score": 40.0,
+      "scoreBreakdown": {
+        "topicMatch": 14.0,
+        "providerReputation": 16.0,
+        "deadlineUrgency": 8.0,
+        "quality": 2.0,
+        "evidenceConfidence": 0.0
+      },
+      "priorityLabel": "Medium",
+      "qualityStatus": "approved",
+      "linkHealth": {
+        "status": "ok",
+        "consecutiveFailures": 0,
+        "httpStatus": 200,
+        "checkedAt": "2026-12-01T00:00:00Z"
+      },
+      "createdAt": "2026-12-01T00:00:00Z",
+      "lastSeenAt": "2026-12-01T00:00:00Z",
+      "schemaVersion": 1
+    }
+  ],
+  "candidates": [
+    {
+      "id": "4444444444444444444444444444444444444444444444444444444444444444",
+      "url": "https://feeds.example.org/legacy-cand",
+      "sourceId": "rss-secgrants",
+      "state": "PROMOTED",
+      "markdownHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "classification": {
+        "title": "Legacy Candidate",
+        "category": "training",
+        "provider": "LegacyRSS",
+        "deadline": null,
+        "summary": "Old v1 candidate missing opportunityKind.",
+        "tags": ["rss"]
+      },
+      "verification": {
+        "rule": "direct_structured_source",
+        "reason": null,
+        "evidence": [
+          {
+            "quote": "Old synthetic snippet",
+            "offset": 0,
+            "pageHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+      "retries": 0,
+      "lastError": null,
+      "promotedOppId": "1111111111111111111111111111111111111111111111111111111111111111",
+      "sourceScoreHint": 0.4,
+      "lease": null,
+      "schemaVersion": 1
+    }
+  ]
+}

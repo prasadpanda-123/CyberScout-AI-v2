@@ -40,7 +40,7 @@
     },
     "status": {
       "type": "string",
-      "enum": ["running", "succeeded", "failed", "partial"]
+      "enum": ["running", "completed", "completed_with_errors", "failed"]
     },
     "quota": {
       "type": ["object", "null"],

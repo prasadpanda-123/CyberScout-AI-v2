@@ -46,3 +46,12 @@ mypy
 npm run lint && npm run typecheck && npm run build
 REQUIRE_EMULATOR=1 npx firebase emulators:exec --only firestore --project demo-cyberscout "npm test --workspace=tests/rules && python -m pytest"
 ```
+
+## Schema Changes & Legacy-Data Migrations
+
+Firestore is schemaless at the storage layer; old production documents persist across deployments and will crash strict schema validation unless migrated cleanly. **Every schema change MUST include all of the following before merging:**
+
+1. Increment `schemaVersion` in the affected `packages/schemas/*.schema.json` file and regenerate Pydantic + TypeScript types (`python -m packages.schemas.codegen_py` and `npm run schemas:ts`).
+2. Implement/update a pure, fail-safe read-time migration helper (e.g. `workers/shared/migrations.py`) used by workers whenever pre-existing documents are read, downgrading unverified/legacy claims and quarantining (`published=False`) invalid or unknown-enum docs instead of crashing stages.
+3. Add a bounded, idempotent batch migration script under `migrations/NNN_<description>.py` supporting a default `--dry-run` mode that prints counts only (never deletes live data unconditionally or logs PII).
+4. Add recorded legacy fixtures (matching the previous committed document shape) under `tests/fixtures/` and an emulator integration test running the full pipeline end-to-end against a database pre-seeded with those legacy docs, verifying zero crashes, migrated `schemaVersion`, clean `feed_snapshots`, and idempotent re-run.

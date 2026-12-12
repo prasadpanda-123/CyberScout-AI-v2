@@ -105,8 +105,8 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 1,
-      "default": 1
+      "minimum": 2,
+      "default": 2
     }
   }
 }

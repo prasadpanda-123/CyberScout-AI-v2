@@ -33,6 +33,12 @@ from workers.pipeline.normalize import (
 )
 from workers.shared.honesty import can_claim_verified_free
 from workers.shared.http_client import HttpTransport, check_link_health
+from workers.shared.migrations import (
+    CURRENT_CANDIDATE_SCHEMA_VERSION,
+    CURRENT_OPPORTUNITY_SCHEMA_VERSION,
+    migrate_candidate,
+    migrate_opportunity,
+)
 from workers.shared.quota import QuotaSession
 
 LEASE_SECONDS = 900  # 15 min per candidate processing lease
@@ -75,6 +81,8 @@ class PipelineContext:
     github_token: str | None = None
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
     opportunities_cache: dict[str, dict[str, Any]] | None = None
+    migrated_opportunities_ids: set[str] = field(default_factory=set)
+    migrated_quarantined: dict[str, tuple[str, ...]] = field(default_factory=dict)
     sources_cache: dict[str, dict[str, Any]] | None = None
     active_run_holders: dict[str, bool] = field(default_factory=dict)
     on_before_batch_commit: Callable[[str], None] | None = None
@@ -102,7 +110,15 @@ class PipelineContext:
     def load_opportunities(self) -> dict[str, dict[str, Any]]:
         if self.opportunities_cache is None:
             snaps = self.quota.stream_collection(self.quota.db.collection("opportunities"))
-            self.opportunities_cache = {s.id: (s.to_dict() or {}) for s in snaps}
+            loaded: dict[str, dict[str, Any]] = {}
+            for snap in snaps:
+                mig = migrate_opportunity(snap.to_dict() or {}, now=self.now)
+                loaded[snap.id] = mig.doc
+                if mig.changed:
+                    self.migrated_opportunities_ids.add(snap.id)
+                if mig.quarantined:
+                    self.migrated_quarantined[snap.id] = mig.reasons
+            self.opportunities_cache = loaded
         return self.opportunities_cache
 
 
@@ -186,9 +202,13 @@ class DirectCollectStage(Stage):
                     "stage": self.name,
                     "source_id": outcome.source_id,
                     "counts": {
+                        "http_status": outcome.http_status,
+                        "rate_limit_remaining": outcome.rate_limit_remaining,
+                        "total_count": outcome.api_total_count,
                         "items": len(outcome.items),
                         "not_modified": 1 if outcome.not_modified else 0,
                         "ok": 1 if outcome.ok else 0,
+                        "filtered": dict(outcome.filtered_counts),
                     },
                 },
             )
@@ -202,11 +222,24 @@ class DirectCollectStage(Stage):
 
         # Single collection stream avoids per-candidate .get() reads (Spark quota protection).
         existing_snaps = ctx.quota.stream_collection(ctx.quota.db.collection("candidates"))
-        existing_cands: dict[str, dict[str, Any]] = {
-            s.id: (s.to_dict() or {}) for s in existing_snaps
-        }
+        existing_cands: dict[str, dict[str, Any]] = {}
+        for snap in existing_snaps:
+            mig = migrate_candidate(snap.to_dict() or {}, now=ctx.now)
+            existing_cands[snap.id] = mig.doc
+            if mig.changed and mig.doc.get("state") in {
+                "PROMOTED",
+                "QUARANTINED",
+                "REJECTED",
+                "FAILED",
+            }:
+                ctx.quota.queue_set(
+                    ctx.quota.db.collection("candidates").document(snap.id),
+                    mig.doc,
+                )
+
         sources_map = ctx.load_sources()
         now_iso = iso_utc(ctx.now)
+        seen_in_run: set[str] = set()
 
         for out in source_outcomes:
             stats.processed += 1
@@ -232,49 +265,70 @@ class DirectCollectStage(Stage):
                     stats.errors.append(f"{out.source_id}:{out.error}")
             ctx.quota.queue_set(ctx.quota.db.collection("sources").document(out.source_id), src)
 
+            dup_skipped = 0
             for item in out.items:
-                existing = existing_cands.get(item.candidate_id)
-                if existing and existing.get("state") in {
-                    "PROMOTED",
-                    "APPROVED",
-                    "QUARANTINED",
-                    "REJECTED",
-                    "FAILED",
-                } and existing.get("markdownHash") == item.source_hash:
-                    # Skip already-triaged unchanged candidates to preserve strict idempotency
+                try:
+                    existing = existing_cands.get(item.candidate_id)
+                    if item.candidate_id in seen_in_run:
+                        dup_skipped += 1
+                        continue
+                    if (
+                        existing
+                        and existing.get("state")
+                        in {"PROMOTED", "APPROVED", "QUARANTINED", "REJECTED", "FAILED"}
+                        and existing.get("markdownHash") == item.source_hash
+                    ):
+                        dup_skipped += 1
+                        continue
+                    if existing and _is_actively_leased(ctx, existing):
+                        continue
+                    cand_model = Candidate.model_validate(
+                        {
+                            "id": item.candidate_id,
+                            "url": item.url,
+                            "sourceId": item.source_id,
+                            "state": "CLASSIFIED",
+                            "markdownHash": item.source_hash,
+                            "classification": {
+                                "title": item.title,
+                                "category": item.category,
+                                "opportunityKind": item.opportunity_kind,
+                                "provider": item.provider,
+                                "deadline": item.deadline,
+                                "summary": item.summary,
+                                "tags": item.tags,
+                            },
+                            "verification": existing.get("verification") if existing else None,
+                            "retries": int(existing.get("retries", 0)) if existing else 0,
+                            "lastError": None,
+                            "promotedOppId": None,
+                            "sourceScoreHint": item.source_score_hint,
+                            "lease": None,
+                            "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
+                        }
+                    )
+                    dumped = cand_model.model_dump(mode="json")
+                    seen_in_run.add(item.candidate_id)
+                    existing_cands[item.candidate_id] = dumped
+                    ctx.quota.queue_set(
+                        ctx.quota.db.collection("candidates").document(item.candidate_id),
+                        dumped,
+                    )
+                except Exception as exc:
+                    stats.processed += 1
+                    stats.failed += 1
+                    stats.errors.append(f"cand_invalid:{type(exc).__name__}")
                     continue
-                if existing and _is_actively_leased(ctx, existing):
-                    continue
-                cand_model = Candidate.model_validate(
-                    {
-                        "id": item.candidate_id,
-                        "url": item.url,
-                        "sourceId": item.source_id,
-                        "state": "CLASSIFIED",
-                        "markdownHash": item.source_hash,
-                        "classification": {
-                            "title": item.title,
-                            "category": item.category,
-                            "opportunityKind": item.opportunity_kind,
-                            "provider": item.provider,
-                            "deadline": item.deadline,
-                            "summary": item.summary,
-                            "tags": item.tags,
-                        },
-                        "verification": existing.get("verification") if existing else None,
-                        "retries": int(existing.get("retries", 0)) if existing else 0,
-                        "lastError": None,
-                        "promotedOppId": None,
-                        "sourceScoreHint": item.source_score_hint,
-                        "lease": None,
-                        "schemaVersion": 1,
-                    }
-                )
-                dumped = cand_model.model_dump(mode="json")
-                existing_cands[item.candidate_id] = dumped
-                ctx.quota.queue_set(
-                    ctx.quota.db.collection("candidates").document(item.candidate_id),
-                    dumped,
+
+            if dup_skipped:
+                ctx.logger.info(
+                    "source_duplicates_skipped",
+                    extra={
+                        "run_id": ctx.run_id,
+                        "stage": self.name,
+                        "source_id": out.source_id,
+                        "counts": {"duplicate_skipped": dup_skipped},
+                    },
                 )
 
         if ctx.on_before_batch_commit:
@@ -289,7 +343,11 @@ def _select_ready_candidates(ctx: PipelineContext, state: str) -> list[dict[str,
     )
     selected: list[dict[str, Any]] = []
     for snap in snaps:
-        data = snap.to_dict() or {}
+        mig = migrate_candidate(snap.to_dict() or {}, now=ctx.now)
+        data = mig.doc
+        if mig.quarantined or data.get("state") != state:
+            ctx.quota.queue_set(snap.reference, data)
+            continue
         if int(data.get("retries", 0)) >= MAX_RETRIES:
             continue
         if _is_actively_leased(ctx, data):
@@ -391,24 +449,29 @@ class NormalizeDedupeStage(Stage):
                         "verification": verification,
                         "promotedOppId": target_opp_id,
                         "lease": None,
+                        "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                     }
                 ).model_dump(mode="json")
                 updates.append({"id": cand_id, "ok": True, "doc": updated})
             except Exception as exc:
                 retries = int(cand.get("retries", 0)) + 1
+                err_code = f"normalize_err:{type(exc).__name__}"
                 failed_state = "FAILED" if retries >= MAX_RETRIES else str(cand.get("state"))
                 updates.append(
                     {
                         "id": cand_id,
                         "ok": False,
-                        "error": type(exc).__name__,
-                        "doc": {
-                            **cand,
-                            "state": failed_state,
-                            "retries": retries,
-                            "lastError": type(exc).__name__,
-                            "lease": None,
-                        },
+                        "error": err_code,
+                        "doc": migrate_candidate(
+                            {
+                                **cand,
+                                "state": failed_state,
+                                "retries": retries,
+                                "lastError": err_code,
+                                "lease": None,
+                            },
+                            now=ctx.now,
+                        ).doc,
                     }
                 )
         return {"updates": updates}
@@ -482,6 +545,10 @@ class EnrichPromoteStage(Stage):
 
         cand_updates: list[dict[str, Any]] = []
         opp_upserts: dict[str, dict[str, Any]] = {}
+        opp_refresh_processed = 0
+        opp_refresh_succeeded = 0
+        opp_refresh_failed = 0
+        opp_refresh_errors: list[str] = []
 
         for cand in ordered_items:
             cand_id = str(cand["id"])
@@ -499,6 +566,7 @@ class EnrichPromoteStage(Stage):
                                 "state": "PROMOTED",
                                 "promotedOppId": opp_id,
                                 "lease": None,
+                                "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                             },
                         }
                     )
@@ -569,7 +637,7 @@ class EnrichPromoteStage(Stage):
                         "linkHealth": link_health,
                         "createdAt": (existing_opp or {}).get("createdAt") or now_iso,
                         "lastSeenAt": now_iso,
-                        "schemaVersion": 1,
+                        "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
                     }
                 ).model_dump(mode="json")
 
@@ -583,42 +651,90 @@ class EnrichPromoteStage(Stage):
                             "state": "PROMOTED",
                             "promotedOppId": opp_id,
                             "lease": None,
+                            "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                         },
                     }
                 )
             except Exception as exc:
                 retries = int(cand.get("retries", 0)) + 1
+                err_code = f"promote_err:{type(exc).__name__}"
                 cand_updates.append(
                     {
                         "id": cand_id,
                         "ok": False,
-                        "error": type(exc).__name__,
-                        "doc": {
-                            **cand,
-                            "state": "FAILED" if retries >= MAX_RETRIES else "APPROVED",
-                            "retries": retries,
-                            "lastError": type(exc).__name__,
-                            "lease": None,
-                        },
+                        "error": err_code,
+                        "doc": migrate_candidate(
+                            {
+                                **cand,
+                                "state": "FAILED" if retries >= MAX_RETRIES else "APPROVED",
+                                "retries": retries,
+                                "lastError": err_code,
+                                "lease": None,
+                            },
+                            now=ctx.now,
+                        ).doc,
                     }
                 )
 
-        # Refresh lifecycle/linkHealth on existing opportunities not modified by candidates.
+        # Refresh lifecycle/linkHealth & flush any v1->v2 migrated existing opportunities safely.
         for opp_id, opp in list(existing_opps.items()):
             if opp_id in opp_upserts:
                 continue
-            new_lifecycle = compute_lifecycle(opp.get("deadline"), now=ctx.now)
-            new_link = self._next_link_health(str(opp["url"]), opp.get("linkHealth"), ctx)
-            if new_lifecycle != opp.get("lifecycle") or new_link != opp.get("linkHealth"):
-                updated_opp = Opportunity.model_validate(
-                    {**opp, "lifecycle": new_lifecycle, "linkHealth": new_link}
-                ).model_dump(mode="json")
-                opp_upserts[opp_id] = updated_opp
+            opp_refresh_processed += 1
+            try:
+                new_lifecycle = compute_lifecycle(opp.get("deadline"), now=ctx.now)
+                new_link = self._next_link_health(str(opp["url"]), opp.get("linkHealth"), ctx)
+                was_migrated = opp_id in ctx.migrated_opportunities_ids
+                if (
+                    was_migrated
+                    or new_lifecycle != opp.get("lifecycle")
+                    or new_link != opp.get("linkHealth")
+                ):
+                    migrated_next = migrate_opportunity(
+                        {
+                            **opp,
+                            "lifecycle": new_lifecycle,
+                            "linkHealth": new_link,
+                        },
+                        now=ctx.now,
+                    )
+                    opp_upserts[opp_id] = migrated_next.doc
+                    quarantine_reasons = ctx.migrated_quarantined.pop(opp_id, ())
+                    if migrated_next.quarantined or quarantine_reasons:
+                        opp_refresh_failed += 1
+                        code = (
+                            quarantine_reasons or migrated_next.reasons or ("quarantined",)
+                        )[0]
+                        opp_refresh_errors.append(f"{opp_id[:12]}:{code}")
+                    else:
+                        opp_refresh_succeeded += 1
+                else:
+                    opp_refresh_succeeded += 1
+            except Exception as exc:
+                opp_refresh_failed += 1
+                opp_refresh_errors.append(f"{opp_id[:12]}:{type(exc).__name__}")
+                quarantined_doc = migrate_opportunity(
+                    {**opp, "qualityStatus": "quarantined", "published": False},
+                    now=ctx.now,
+                ).doc
+                opp_upserts[opp_id] = quarantined_doc
 
-        return {"cand_updates": cand_updates, "opp_upserts": opp_upserts}
+        return {
+            "cand_updates": cand_updates,
+            "opp_upserts": opp_upserts,
+            "opp_refresh_processed": opp_refresh_processed,
+            "opp_refresh_succeeded": opp_refresh_succeeded,
+            "opp_refresh_failed": opp_refresh_failed,
+            "opp_refresh_errors": opp_refresh_errors,
+        }
 
     def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
-        stats = StageStats()
+        stats = StageStats(
+            processed=int(outcomes.get("opp_refresh_processed", 0)),
+            succeeded=int(outcomes.get("opp_refresh_succeeded", 0)),
+            failed=int(outcomes.get("opp_refresh_failed", 0)),
+            errors=list(outcomes.get("opp_refresh_errors", [])),
+        )
         opp_upserts: dict[str, dict[str, Any]] = outcomes["opp_upserts"]
         cand_updates: list[dict[str, Any]] = outcomes["cand_updates"]
 
@@ -664,28 +780,71 @@ class PublishStage(Stage):
         ]
         return shards or [[]]
 
+    @staticmethod
+    def _assert_clean_for_snapshot(opp: dict[str, Any], summary: dict[str, Any]) -> None:
+        vf = opp.get("verifiedFree") or {}
+        vf_state = str(vf.get("state") or "")
+        snap_state = str(summary.get("verifiedFreeState") or "")
+        if vf_state == "verified_free" or snap_state == "verified_free":
+            raise ValueError("legacy_verified_free_prohibited")
+        if vf_state == "verified" and not can_claim_verified_free(vf):
+            raise ValueError("unevidenced_verified_prohibited")
+        if snap_state == "verified" and not can_claim_verified_free(vf):
+            raise ValueError("unevidenced_snapshot_verified_prohibited")
+
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         visibility_updates: list[dict[str, Any]] = []
         default_summaries: list[dict[str, Any]] = []
         resource_summaries: list[dict[str, Any]] = []
+        processed = 0
+        succeeded = 0
+        failed = 0
+        errors: list[str] = []
 
         for raw in items:
-            opp = dict(raw)
-            eligible = (
-                opp.get("qualityStatus") == "approved"
-                and opp.get("lifecycle") in {"active", "closing_soon"}
-                and (opp.get("linkHealth") or {}).get("status") != "broken"
-            )
-            desired_published = bool(eligible)
-            if bool(opp.get("published")) != desired_published:
-                opp["published"] = desired_published
-                visibility_updates.append(opp)
-            if desired_published:
-                summary = to_snapshot_summary(opp)
-                if summary["category"] == "resource" or summary["opportunityKind"] == "resource":
-                    resource_summaries.append(summary)
-                else:
-                    default_summaries.append(summary)
+            processed += 1
+            opp_id = str((raw or {}).get("oppId") or "unknown")
+            try:
+                mig = migrate_opportunity(raw, now=ctx.now)
+                opp = dict(mig.doc)
+                if mig.quarantined:
+                    failed += 1
+                    errors.append(
+                        f"{opp_id[:12]}:{mig.reasons[0] if mig.reasons else 'quarantined'}"
+                    )
+                    if mig.changed or bool(raw.get("published")):
+                        visibility_updates.append(opp)
+                    continue
+
+                eligible = (
+                    opp.get("qualityStatus") == "approved"
+                    and opp.get("lifecycle") in {"active", "closing_soon"}
+                    and (opp.get("linkHealth") or {}).get("status") != "broken"
+                )
+                desired_published = bool(eligible)
+                if desired_published:
+                    summary = to_snapshot_summary(opp)
+                    self._assert_clean_for_snapshot(opp, summary)
+                    is_res = (
+                        summary["category"] == "resource"
+                        or summary["opportunityKind"] == "resource"
+                    )
+                    if is_res:
+                        resource_summaries.append(summary)
+                    else:
+                        default_summaries.append(summary)
+                if bool(opp.get("published")) != desired_published or mig.changed:
+                    opp["published"] = desired_published
+                    visibility_updates.append(opp)
+                succeeded += 1
+            except Exception as exc:
+                failed += 1
+                errors.append(f"{opp_id[:12]}:{type(exc).__name__}")
+                quarantined_doc = migrate_opportunity(
+                    {**(raw or {}), "qualityStatus": "quarantined", "published": False},
+                    now=ctx.now,
+                ).doc
+                visibility_updates.append(quarantined_doc)
 
         default_summaries.sort(key=lambda x: (-float(x["score"]), str(x["oppId"])))
         resource_summaries.sort(key=lambda x: (-float(x["score"]), str(x["oppId"])))
@@ -704,10 +863,19 @@ class PublishStage(Stage):
             "default_total": len(default_summaries),
             "resources_total": len(resource_summaries),
             "feed_hash": feed_hash,
+            "processed": processed,
+            "succeeded": succeeded,
+            "failed": failed,
+            "errors": errors,
         }
 
     def commit(self, ctx: PipelineContext, outcomes: dict[str, Any]) -> StageStats:
-        stats = StageStats()
+        stats = StageStats(
+            processed=int(outcomes.get("processed", 0)),
+            succeeded=int(outcomes.get("succeeded", 0)),
+            failed=int(outcomes.get("failed", 0)),
+            errors=list(outcomes.get("errors", [])),
+        )
         now_iso = iso_utc(ctx.now)
         visibility_updates: list[dict[str, Any]] = outcomes["visibility_updates"]
         default_shards: list[list[dict[str, Any]]] = outcomes["default_shards"]
@@ -718,12 +886,10 @@ class PublishStage(Stage):
 
         opps_cache = ctx.load_opportunities()
         for opp in visibility_updates:
-            stats.processed += 1
-            stats.succeeded += 1
             opps_cache[opp["oppId"]] = opp
-            ctx.quota.queue_update(
+            ctx.quota.queue_set(
                 ctx.quota.db.collection("opportunities").document(opp["oppId"]),
-                {"published": opp["published"]},
+                opp,
             )
 
         version_ref = ctx.quota.db.collection("meta").document("feed_version")
@@ -736,10 +902,12 @@ class PublishStage(Stage):
         prev_hash = str(snap_meta_dict.get("feedHash", ""))
         prev_shards = int(snap_meta_dict.get("shardCount", 0))
         prev_res_shards = int(snap_meta_dict.get("resourcesShardCount", 0))
+        prev_schema = int(snap_meta_dict.get("schemaVersion", 1))
 
         feed_changed = (
             feed_hash != prev_hash
             or not version_snap.exists
+            or prev_schema < CURRENT_OPPORTUNITY_SCHEMA_VERSION
             or len(visibility_updates) > 0
         )
         if feed_changed:
@@ -755,6 +923,7 @@ class PublishStage(Stage):
                         {
                             "shardIndex": idx,
                             "version": next_version,
+                            "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
                             "count": len(items),
                             "items": items,
                             "updatedAt": now_iso,
@@ -776,6 +945,7 @@ class PublishStage(Stage):
                     "resourcesShardCount": len(resource_shards),
                     "feedHash": feed_hash,
                     "version": next_version,
+                    "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
                     "updatedAt": now_iso,
                 },
             )
@@ -786,11 +956,10 @@ class PublishStage(Stage):
                     "totalPublished": default_total,
                     "resourcesPublished": resources_total,
                     "feedHash": feed_hash,
+                    "schemaVersion": CURRENT_OPPORTUNITY_SCHEMA_VERSION,
                     "updatedAt": now_iso,
                 },
             )
-            stats.processed = max(stats.processed, default_total + resources_total)
-            stats.succeeded = max(stats.succeeded, default_total + resources_total)
 
         if ctx.on_before_batch_commit:
             ctx.on_before_batch_commit(self.name)

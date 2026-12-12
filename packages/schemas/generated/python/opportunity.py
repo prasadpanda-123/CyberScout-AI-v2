@@ -150,4 +150,4 @@ class Opportunity(BaseModel):
     rawRef: RawRef | None = None
     createdAt: AwareDatetime | None = None
     lastSeenAt: AwareDatetime
-    schemaVersion: Annotated[int, Field(ge=1)]
+    schemaVersion: Annotated[int, Field(ge=2)]
