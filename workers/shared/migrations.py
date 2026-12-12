@@ -529,7 +529,7 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
         validated = PipelineRun.model_validate(candidate_run).model_dump(mode="json")
     except ValidationError:
         reasons.append("invalid_legacy_run")
-        fallback_run = {
+        fallback_run: dict[str, Any] = {
             "id": str(raw.get("id") or "migrated-run"),
             "trigger": "manual",
             "startedAt": now_iso,

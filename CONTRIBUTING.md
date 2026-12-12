@@ -27,11 +27,11 @@ pre-commit install
 
 ## Windows Note (`mypy`)
 
-`pyproject.toml` and CI use the standard pinned `mypy` package release. On Windows machines with Application Control enabled, `mypy`'s precompiled `mypyc` / `librt` `.pyd` binaries inside `.venv` may be blocked from loading locally.
+`pyproject.toml` and CI pin **`mypy==1.15.0`** (matching local `.venv`; `mypy >= 1.16` added the compiled `librt` C-extension whose `.pyd` binaries are blocked by Windows Application Control without Visual C++ Build Tools). On Windows machines with Application Control enabled, `mypy`'s precompiled `mypyc` `.pyd` binaries inside `.venv` may still be blocked unless installed without binaries.
 
-To run `mypy` locally on Windows:
+To run the exact CI `mypy` version (`1.15.0`) locally on Windows:
 - Use **WSL2** (Ubuntu) or a **Dev Container**, or
-- Locally rebuild pure-Python `mypy` inside your local `.venv` without committing changes to `pyproject.toml`:
+- Locally rebuild pure-Python `mypy` inside your local `.venv`:
   ```powershell
   pip install --force-reinstall --no-deps --no-binary mypy "mypy==1.15.0"
   ```
