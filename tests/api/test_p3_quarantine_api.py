@@ -44,6 +44,7 @@ def _clear_all() -> None:
         "opportunities",
         "feed_snapshots",
         "meta",
+        "runs",
     ):
         for snap in db.collection(col).stream():
             snap.reference.delete()
@@ -224,13 +225,72 @@ def test_quarantine_review_list_view_and_audited_overrides(
     assert hide_a.status_code == 200
     assert db.collection("opportunities").document(id_a).get().to_dict()["published"] is False
 
-    # Audit chain remained valid across list, view, errors, approve, and reject overrides!
+    # 6. Admin quarantine/stats exposes state counts, carry-over backlog, and latest yield funnel.
+    assert client.get("/admin/api/quarantine/stats").status_code == 401
+    deferred_cid = deterministic_id("https://deferred.example.org/open-ctf")
+    db.collection("candidates").document(deferred_cid).set(
+        {
+            "id": deferred_cid,
+            "url": "https://deferred.example.org/open-ctf",
+            "sourceId": "tavily-discovery",
+            "state": "EXTRACTED",
+            "retries": 0,
+            "deferredCount": 1,
+            "lastError": "provider_unavailable:gemini_http_503",
+            "extractedAt": "2026-12-12T09:00:00Z",
+            "schemaVersion": 4,
+        }
+    )
+    db.collection("runs").document("run-stats-latest").set(
+        {
+            "id": "run-stats-latest",
+            "trigger": "cron",
+            "startedAt": "2026-12-12T10:00:00Z",
+            "finishedAt": "2026-12-12T10:02:00Z",
+            "stages": {},
+            "status": "completed",
+            "carryOver": {
+                "carriedOverFromEarlierRuns": 1,
+                "deferredThisRun": 1,
+                "candidateStates": {"EXTRACTED": 1, "REJECTED": 2},
+            },
+            "discoveryFunnel": {
+                "urlsReturned": 15,
+                "urlsAccepted": 15,
+                "urlsUntrustedRejected": 0,
+                "extractSkipped": 6,
+                "extractFailed": 0,
+                "extracted": 9,
+                "classified": 8,
+                "verified": 8,
+                "approved": 5,
+                "rejected": 2,
+                "quarantined": 1,
+                "deferred": 1,
+            },
+            "schemaVersion": 5,
+        }
+    )
+    stats_r = client.get("/admin/api/quarantine/stats", headers=hdrs)
+    assert stats_r.status_code == 200
+    stats_body = stats_r.get_json()
+    assert stats_body["totalCandidates"] == 3
+    assert stats_body["carryOverQueue"] == 1
+    assert stats_body["candidateStates"]["EXTRACTED"] == 1
+    assert stats_body["candidateStates"]["REJECTED"] == 2
+    assert stats_body["latestRun"]["id"] == "run-stats-latest"
+    assert stats_body["latestRun"]["discoveryFunnel"]["approved"] == 5
+    assert stats_body["latestRun"]["discoveryFunnel"]["deferred"] == 1
+    assert client.get("/admin/api/candidates/quarantine/stats", headers=hdrs).status_code == 200
+
+    # Audit chain remained valid across list, view, stats, errors, approve, and reject overrides!
     chain = verify_audit_chain(db)
     assert chain.valid is True
     actions = {(s.to_dict() or {}).get("action") for s in db.collection("audit_logs").stream()}
     assert {
         "quarantine.list",
         "quarantine.view",
+        "quarantine.stats",
         "quarantine.approve",
         "quarantine.reject",
     } <= actions

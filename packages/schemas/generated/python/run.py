@@ -84,6 +84,38 @@ class AiBudgets(BaseModel):
     firecrawlPages: Annotated[int | None, Field(ge=0)] = 0
 
 
+CandidateStatesAdditionalProperty = TypeAliasType(
+    "CandidateStatesAdditionalProperty", Annotated[int, Field(ge=0)]
+)
+
+
+class CarryOver(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    carriedOverFromEarlierRuns: Annotated[int, Field(ge=0)]
+    deferredThisRun: Annotated[int, Field(ge=0)]
+    candidateStates: dict[str, CandidateStatesAdditionalProperty]
+
+
+class DiscoveryFunnel(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    urlsReturned: Annotated[int, Field(ge=0)]
+    urlsAccepted: Annotated[int, Field(ge=0)]
+    urlsUntrustedRejected: Annotated[int, Field(ge=0)]
+    extractSkipped: Annotated[int, Field(ge=0)]
+    extractFailed: Annotated[int, Field(ge=0)]
+    extracted: Annotated[int, Field(ge=0)]
+    classified: Annotated[int, Field(ge=0)]
+    verified: Annotated[int, Field(ge=0)]
+    approved: Annotated[int, Field(ge=0)]
+    rejected: Annotated[int, Field(ge=0)]
+    quarantined: Annotated[int, Field(ge=0)]
+    deferred: Annotated[int, Field(ge=0)]
+
+
 class PipelineRun(BaseModel):
     """
     Pipeline execution telemetry document stored at runs/{id}.
@@ -103,4 +135,6 @@ class PipelineRun(BaseModel):
     aiBudgets: AiBudgets | None = None
     aiProviders: dict[str, Any] | None = None
     discoveryDomains: list[str] | None = []
-    schemaVersion: Annotated[int, Field(ge=4)]
+    carryOver: CarryOver | None = None
+    discoveryFunnel: DiscoveryFunnel | None = None
+    schemaVersion: Annotated[int, Field(ge=5)]

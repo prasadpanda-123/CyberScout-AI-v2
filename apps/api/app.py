@@ -27,6 +27,7 @@ from apps.api.quarantine import (
     QuarantineApiError,
     apply_quarantine_decision,
     get_quarantine_candidate_detail,
+    get_quarantine_stats,
     list_quarantined_candidates,
 )
 from workers.shared.audit import append_audit_entry, verify_audit_chain
@@ -184,6 +185,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             200,
         )
 
+    @app.get("/admin/api/quarantine/stats")
+    @app.get("/admin/api/candidates/quarantine/stats")
+    @require_admin(roles=("admin", "editor"))
+    def admin_quarantine_stats() -> tuple[Response, int]:
+        admin: AuthenticatedAdmin = g.admin
+        db = get_firestore_client()
+        return jsonify(get_quarantine_stats(db, admin=admin)), 200
+
     @app.get("/admin/api/candidates/quarantine")
     @require_admin(roles=("admin", "editor"))
     def admin_quarantine_list() -> tuple[Response, int]:
@@ -253,10 +262,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         admin: AuthenticatedAdmin = g.admin
         db = get_firestore_client()
         snaps = (
-            db.collection("audit_logs")
-            .order_by("seq", direction="DESCENDING")
-            .limit(50)
-            .stream()
+            db.collection("audit_logs").order_by("seq", direction="DESCENDING").limit(50).stream()
         )
         entries = [s.to_dict() for s in snaps]
         append_audit_entry(
@@ -370,9 +376,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         admin: AuthenticatedAdmin = g.admin
         db = get_firestore_client()
         revoked_count = 0
-        query = db.collection("admin_sessions").where(
-            filter=FieldFilter("revoked", "==", False)
-        )
+        query = db.collection("admin_sessions").where(filter=FieldFilter("revoked", "==", False))
         for snap in query.stream():
             snap.reference.update({"revoked": True})
             revoked_count += 1

@@ -136,6 +136,9 @@ class AiPipelineConfig:
     groq_min_remaining_tokens: int = 1200
     gemini_api_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_max_retries: int = 3
+    gemini_max_retry_wait_seconds: float = 15.0
+    gemini_retry_base_delay_seconds: float = 1.0
 
     # Private cyberscout-data JSONL.gz archiving
     data_repo: str = ""
@@ -225,6 +228,13 @@ def load_ai_pipeline_config(env: Mapping[str, str] | None = None) -> AiPipelineC
             source.get("GROQ_MIN_REMAINING_TOKENS"), 1200, minimum=100, maximum=100000
         ),
         gemini_model=str(source.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip(),
+        gemini_max_retries=_parse_int(source.get("GEMINI_MAX_RETRIES"), 3, minimum=0, maximum=3),
+        gemini_max_retry_wait_seconds=_parse_float(
+            source.get("GEMINI_MAX_RETRY_WAIT_SECONDS"), 15.0, minimum=0.0, maximum=120.0
+        ),
+        gemini_retry_base_delay_seconds=_parse_float(
+            source.get("GEMINI_RETRY_BASE_DELAY_SECONDS"), 1.0, minimum=0.0, maximum=10.0
+        ),
         data_repo=str(source.get("DATA_REPO") or "").strip(),
         data_repo_max_compressed_bytes=_parse_int(
             source.get("DATA_REPO_MAX_COMPRESSED_BYTES"),

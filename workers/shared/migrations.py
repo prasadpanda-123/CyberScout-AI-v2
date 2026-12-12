@@ -16,7 +16,7 @@ from packages.schemas.generated.python import Candidate, Opportunity, PipelineRu
 
 CURRENT_OPPORTUNITY_SCHEMA_VERSION = 3
 CURRENT_CANDIDATE_SCHEMA_VERSION = 4
-CURRENT_RUN_SCHEMA_VERSION = 4
+CURRENT_RUN_SCHEMA_VERSION = 5
 
 _VALID_CATEGORIES = frozenset(
     {"ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"}
@@ -550,6 +550,8 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
         "aiBudgets": raw.get("aiBudgets"),
         "aiProviders": raw.get("aiProviders"),
         "discoveryDomains": [str(d) for d in list(raw.get("discoveryDomains") or [])],
+        "carryOver": raw.get("carryOver"),
+        "discoveryFunnel": raw.get("discoveryFunnel"),
         "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
     }
     try:
@@ -568,6 +570,8 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
             "aiBudgets": None,
             "aiProviders": None,
             "discoveryDomains": [],
+            "carryOver": None,
+            "discoveryFunnel": None,
             "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
         }
         validated = PipelineRun.model_validate(fallback_run).model_dump(mode="json")

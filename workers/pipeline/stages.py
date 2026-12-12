@@ -162,6 +162,27 @@ class PipelineContext:
     ai_rate_limiter: ProviderRateLimiter | None = None
     provider_config_error: bool = False
     provider_config_errors: list[str] = field(default_factory=list)
+    tavily_candidate_ids: set[str] = field(default_factory=set)
+    extracted_this_run_ids: set[str] = field(default_factory=set)
+    carried_over_from_earlier_runs: int = 0
+    deferred_this_run: int = 0
+    candidate_states_snapshot: dict[str, int] = field(default_factory=dict)
+    discovery_funnel: dict[str, int] = field(
+        default_factory=lambda: {
+            "urlsReturned": 0,
+            "urlsAccepted": 0,
+            "urlsUntrustedRejected": 0,
+            "extractSkipped": 0,
+            "extractFailed": 0,
+            "extracted": 0,
+            "classified": 0,
+            "verified": 0,
+            "approved": 0,
+            "rejected": 0,
+            "quarantined": 0,
+            "deferred": 0,
+        }
+    )
 
     def get_rate_limiter(self) -> ProviderRateLimiter:
         if self.ai_rate_limiter is None:
@@ -336,6 +357,11 @@ class TavilyDiscoverStage(Stage):
         ctx.ai_budgets["tavilyCredits"] += out.credits_used
         ctx.archive_records.extend(out.archive_records)
         ctx.discovery_domains = sorted(set(ctx.discovery_domains) | set(out.domains_seen))
+        ctx.discovery_funnel["urlsReturned"] += out.urls_returned
+        ctx.discovery_funnel["urlsAccepted"] += len(out.items)
+        ctx.discovery_funnel["urlsUntrustedRejected"] += out.urls_rejected_untrusted
+        for disc in out.items:
+            ctx.tavily_candidate_ids.add(disc.candidate_id)
         ctx.logger.info(
             "tavily_discovered",
             extra={
@@ -690,17 +716,25 @@ class ExtractStage(Stage):
         stats = StageStats()
         for entry in outcomes["updates"]:
             stats.processed += 1
-            ctx.touched_candidate_ids.add(entry["id"])
+            cand_id = str(entry["id"])
+            ctx.touched_candidate_ids.add(cand_id)
             reason_code = str(entry.get("reason_code") or "other_error")
             stats.bump_reason(reason_code)
             outcome_kind = entry.get("outcome")
             if outcome_kind == "ok":
                 stats.succeeded += 1
+                ctx.extracted_this_run_ids.add(cand_id)
+                if cand_id in ctx.tavily_candidate_ids:
+                    ctx.discovery_funnel["extracted"] += 1
             elif outcome_kind == "skipped":
                 stats.skipped += 1
+                if cand_id in ctx.tavily_candidate_ids:
+                    ctx.discovery_funnel["extractSkipped"] += 1
             else:
                 stats.failed += 1
-                stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
+                stats.errors.append(f"{cand_id[:12]}:{entry['error']}")
+                if cand_id in ctx.tavily_candidate_ids:
+                    ctx.discovery_funnel["extractFailed"] += 1
             ctx.quota.queue_set(
                 ctx.quota.db.collection("candidates").document(entry["id"]),
                 entry["doc"],
@@ -728,10 +762,14 @@ class ClassifyStage(Stage):
     def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
         selected = _select_ready_candidates(ctx, "EXTRACTED")
         # Oldest-first carry-over ordering: earliest extractedAt / oldest item retried first.
-        return sorted(
+        ordered = sorted(
             selected,
             key=lambda c: (str(c.get("extractedAt") or ""), str(c["id"])),
         )
+        ctx.carried_over_from_earlier_runs += sum(
+            1 for c in ordered if str(c["id"]) not in ctx.extracted_this_run_ids
+        )
+        return ordered
 
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         updates: list[dict[str, Any]] = []
@@ -856,9 +894,9 @@ class ClassifyStage(Stage):
                             "reason": "injection_rejected",
                             "evidence": [],
                         }
-                elif reason_code == "quota_deferred":
+                elif reason_code in {"quota_deferred", "provider_unavailable"}:
                     outcome_kind = "skipped"
-                    last_err = f"quota_deferred:{detail_code}"
+                    last_err = f"{reason_code}:{detail_code}"
                     if detail_code == "no_ai_provider_configured":
                         next_state = "CLASSIFIED"
                     else:
@@ -901,6 +939,10 @@ class ClassifyStage(Stage):
                         "id": cand_id,
                         "outcome": outcome_kind,
                         "reason_code": reason_code,
+                        "deferred_to_extracted": (
+                            next_state == "EXTRACTED"
+                            and reason_code in {"quota_deferred", "provider_unavailable"}
+                        ),
                         "error": last_err,
                         "doc": updated_doc,
                     }
@@ -946,17 +988,29 @@ class ClassifyStage(Stage):
         stats = StageStats()
         for entry in outcomes["updates"]:
             stats.processed += 1
-            ctx.touched_candidate_ids.add(entry["id"])
+            cand_id = str(entry["id"])
+            ctx.touched_candidate_ids.add(cand_id)
             reason_code = str(entry.get("reason_code") or "provider_error")
             stats.bump_reason(reason_code)
             outcome_kind = entry.get("outcome")
+            if entry.get("deferred_to_extracted"):
+                ctx.deferred_this_run += 1
+                if cand_id in ctx.tavily_candidate_ids:
+                    ctx.discovery_funnel["deferred"] += 1
+            elif cand_id in ctx.tavily_candidate_ids:
+                if outcome_kind == "ok":
+                    ctx.discovery_funnel["classified"] += 1
+                elif reason_code == "skipped_not_opportunity":
+                    ctx.discovery_funnel["rejected"] += 1
+                elif reason_code == "injection_rejected":
+                    ctx.discovery_funnel["quarantined"] += 1
             if outcome_kind == "ok":
                 stats.succeeded += 1
             elif outcome_kind == "skipped":
                 stats.skipped += 1
             else:
                 stats.failed += 1
-                stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
+                stats.errors.append(f"{cand_id[:12]}:{entry['error']}")
             ctx.quota.queue_set(
                 ctx.quota.db.collection("candidates").document(entry["id"]),
                 entry["doc"],
@@ -1401,12 +1455,22 @@ class VerifyStage(Stage):
         stats = StageStats()
         for entry in outcomes["updates"]:
             stats.processed += 1
-            ctx.touched_candidate_ids.add(entry["id"])
+            cand_id = str(entry["id"])
+            ctx.touched_candidate_ids.add(cand_id)
             if entry["ok"]:
                 stats.succeeded += 1
+                if cand_id in ctx.tavily_candidate_ids:
+                    ctx.discovery_funnel["verified"] += 1
+                    st = str(entry["doc"].get("state") or "")
+                    if st == "APPROVED":
+                        ctx.discovery_funnel["approved"] += 1
+                    elif st == "REJECTED":
+                        ctx.discovery_funnel["rejected"] += 1
+                    elif st == "QUARANTINED":
+                        ctx.discovery_funnel["quarantined"] += 1
             else:
                 stats.failed += 1
-                stats.errors.append(f"{entry['id'][:12]}:{entry['error']}")
+                stats.errors.append(f"{cand_id[:12]}:{entry['error']}")
             ctx.quota.queue_set(
                 ctx.quota.db.collection("candidates").document(entry["id"]),
                 entry["doc"],

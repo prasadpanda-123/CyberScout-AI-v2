@@ -110,6 +110,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "batchedCommits": result.batched_commits,
                 "discoveryDomains": result.discovery_domains or [],
                 "aiProviders": result.ai_providers or {},
+                "carryOver": result.carry_over or {},
+                "discoveryFunnel": result.discovery_funnel or {},
                 "stages": {
                     k: {
                         "processed": v["processed"],

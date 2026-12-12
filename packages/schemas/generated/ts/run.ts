@@ -60,5 +60,26 @@ export interface PipelineRun {
     };
   } | null;
   discoveryDomains?: string[];
+  carryOver?: {
+    carriedOverFromEarlierRuns: number;
+    deferredThisRun: number;
+    candidateStates: {
+      [k: string]: number;
+    };
+  } | null;
+  discoveryFunnel?: {
+    urlsReturned: number;
+    urlsAccepted: number;
+    urlsUntrustedRejected: number;
+    extractSkipped: number;
+    extractFailed: number;
+    extracted: number;
+    classified: number;
+    verified: number;
+    approved: number;
+    rejected: number;
+    quarantined: number;
+    deferred: number;
+  } | null;
   schemaVersion: number;
 }

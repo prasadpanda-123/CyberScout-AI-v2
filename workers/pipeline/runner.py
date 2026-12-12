@@ -58,6 +58,8 @@ class PipelineResult:
     ai_budgets: dict[str, int] | None = None
     discovery_domains: list[str] | None = None
     ai_providers: dict[str, dict[str, int]] | None = None
+    carry_over: dict[str, Any] | None = None
+    discovery_funnel: dict[str, int] | None = None
 
 
 def sync_seed_rss_sources(
@@ -225,6 +227,16 @@ def run_pipeline(
         )
         ai_budgets_dict = dict(ctx.ai_budgets) if ctx is not None else None
         ai_providers_dict = dict(ctx.get_rate_limiter().telemetry) if ctx is not None else None
+        carry_over_dict = (
+            {
+                "carriedOverFromEarlierRuns": ctx.carried_over_from_earlier_runs,
+                "deferredThisRun": ctx.deferred_this_run,
+                "candidateStates": dict(ctx.candidate_states_snapshot),
+            }
+            if ctx is not None
+            else None
+        )
+        funnel_dict = dict(ctx.discovery_funnel) if ctx is not None else None
         model = PipelineRun.model_validate(
             {
                 "id": run_id,
@@ -238,6 +250,8 @@ def run_pipeline(
                 "aiBudgets": ai_budgets_dict,
                 "aiProviders": ai_providers_dict,
                 "discoveryDomains": list(ctx.discovery_domains) if ctx is not None else [],
+                "carryOver": carry_over_dict,
+                "discoveryFunnel": funnel_dict,
                 "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
             }
         )
@@ -394,10 +408,36 @@ def run_pipeline(
             "batchedCommits": quota.batched_commits,
         },
     )
+    state_counts: dict[str, int] = {
+        s: 0
+        for s in (
+            "DISCOVERED",
+            "EXTRACTED",
+            "CLASSIFIED",
+            "APPROVED",
+            "REJECTED",
+            "QUARANTINED",
+            "PROMOTED",
+            "FAILED",
+        )
+    }
+    for cand_snap in quota.stream_collection(db.collection("candidates")):
+        st = str((cand_snap.to_dict() or {}).get("state") or "")
+        if st:
+            state_counts[st] = state_counts.get(st, 0) + 1
+    ctx.candidate_states_snapshot = state_counts
+
     # Count audit read (audit_head/current) and 2 writes (audit_logs/{seq}, audit_head/current).
     quota.record_reads(1)
     quota.writes += 2
     _persist_run(final_status, finished=True)
+
+    carry_over_summary = {
+        "carriedOverFromEarlierRuns": ctx.carried_over_from_earlier_runs,
+        "deferredThisRun": ctx.deferred_this_run,
+        "candidateStates": dict(ctx.candidate_states_snapshot),
+    }
+    funnel_summary = dict(ctx.discovery_funnel)
 
     worker_log.info(
         "pipeline_finished",
@@ -408,6 +448,8 @@ def run_pipeline(
                 "failure_rate": failure_rate,
                 "discovery_domains": list(ctx.discovery_domains),
                 "ai_providers": limiter.telemetry,
+                "carry_over": carry_over_summary,
+                "discovery_funnel": funnel_summary,
                 "reads": quota.reads,
                 "writes": quota.writes,
                 "batched_commits": quota.batched_commits,
@@ -429,4 +471,6 @@ def run_pipeline(
         ai_budgets=dict(ctx.ai_budgets),
         discovery_domains=list(ctx.discovery_domains),
         ai_providers=dict(limiter.telemetry),
+        carry_over=carry_over_summary,
+        discovery_funnel=funnel_summary,
     )

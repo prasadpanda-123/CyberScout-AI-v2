@@ -27,6 +27,7 @@ from workers.shared.migrations import (
     CURRENT_OPPORTUNITY_SCHEMA_VERSION,
     migrate_candidate,
     migrate_opportunity,
+    migrate_run,
 )
 from workers.shared.quota import QuotaSession
 
@@ -111,6 +112,79 @@ def list_quarantined_candidates(
         metadata={"state": target_state, "count": len(items)},
     )
     return {"items": items, "state": target_state}
+
+
+def get_quarantine_stats(
+    db: firestore.Client,
+    *,
+    admin: AuthenticatedAdmin,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Return candidate state counts, carry-over backlog, and latest run yield funnel."""
+    current = now or datetime.now(UTC)
+    candidate_states: dict[str, int] = {
+        s: 0
+        for s in (
+            "DISCOVERED",
+            "EXTRACTED",
+            "CLASSIFIED",
+            "APPROVED",
+            "REJECTED",
+            "QUARANTINED",
+            "PROMOTED",
+            "FAILED",
+        )
+    }
+    carry_over_queue = 0
+    total_candidates = 0
+
+    for snap in db.collection("candidates").stream():
+        total_candidates += 1
+        cand = migrate_candidate(snap.to_dict() or {}, now=current).doc
+        st = str(cand.get("state") or "")
+        if st:
+            candidate_states[st] = candidate_states.get(st, 0) + 1
+        err = str(cand.get("lastError") or "")
+        if st == "EXTRACTED" and (
+            int(cand.get("deferredCount") or 0) > 0
+            or err.startswith(("quota_deferred:", "provider_unavailable:"))
+        ):
+            carry_over_queue += 1
+
+    latest_snaps = list(
+        db.collection("runs").order_by("startedAt", direction="DESCENDING").limit(1).stream()
+    )
+    latest_run: dict[str, Any] | None = None
+    if latest_snaps:
+        migrated_run = migrate_run(latest_snaps[0].to_dict() or {}, now=current).doc
+        latest_run = {
+            "id": migrated_run.get("id"),
+            "status": migrated_run.get("status"),
+            "startedAt": migrated_run.get("startedAt"),
+            "finishedAt": migrated_run.get("finishedAt"),
+            "discoveryFunnel": migrated_run.get("discoveryFunnel"),
+            "carryOver": migrated_run.get("carryOver"),
+            "aiProviders": migrated_run.get("aiProviders"),
+        }
+
+    append_audit_entry(
+        db,
+        actor=f"{admin.role}:{admin.uid}",
+        action="quarantine.stats",
+        target="candidates",
+        outcome="success",
+        metadata={
+            "totalCandidates": total_candidates,
+            "carryOverQueue": carry_over_queue,
+            "latestRunId": latest_run["id"] if latest_run else None,
+        },
+    )
+    return {
+        "totalCandidates": total_candidates,
+        "candidateStates": candidate_states,
+        "carryOverQueue": carry_over_queue,
+        "latestRun": latest_run,
+    }
 
 
 def get_quarantine_candidate_detail(

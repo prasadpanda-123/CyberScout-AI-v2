@@ -121,10 +121,55 @@
       "items": { "type": "string" },
       "default": []
     },
+    "carryOver": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["carriedOverFromEarlierRuns", "deferredThisRun", "candidateStates"],
+      "properties": {
+        "carriedOverFromEarlierRuns": { "type": "integer", "minimum": 0 },
+        "deferredThisRun": { "type": "integer", "minimum": 0 },
+        "candidateStates": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "discoveryFunnel": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "urlsReturned",
+        "urlsAccepted",
+        "urlsUntrustedRejected",
+        "extractSkipped",
+        "extractFailed",
+        "extracted",
+        "classified",
+        "verified",
+        "approved",
+        "rejected",
+        "quarantined",
+        "deferred"
+      ],
+      "properties": {
+        "urlsReturned": { "type": "integer", "minimum": 0 },
+        "urlsAccepted": { "type": "integer", "minimum": 0 },
+        "urlsUntrustedRejected": { "type": "integer", "minimum": 0 },
+        "extractSkipped": { "type": "integer", "minimum": 0 },
+        "extractFailed": { "type": "integer", "minimum": 0 },
+        "extracted": { "type": "integer", "minimum": 0 },
+        "classified": { "type": "integer", "minimum": 0 },
+        "verified": { "type": "integer", "minimum": 0 },
+        "approved": { "type": "integer", "minimum": 0 },
+        "rejected": { "type": "integer", "minimum": 0 },
+        "quarantined": { "type": "integer", "minimum": 0 },
+        "deferred": { "type": "integer", "minimum": 0 }
+      }
+    },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 4,
-      "default": 4
+      "minimum": 5,
+      "default": 5
     }
   }
 }

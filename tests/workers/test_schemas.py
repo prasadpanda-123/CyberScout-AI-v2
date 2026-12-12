@@ -142,7 +142,26 @@ def test_all_generated_models_instantiate() -> None:
                     "configErrors": 0,
                 }
             },
-            "schemaVersion": 4,
+            "carryOver": {
+                "carriedOverFromEarlierRuns": 1,
+                "deferredThisRun": 1,
+                "candidateStates": {"EXTRACTED": 1},
+            },
+            "discoveryFunnel": {
+                "urlsReturned": 15,
+                "urlsAccepted": 15,
+                "urlsUntrustedRejected": 0,
+                "extractSkipped": 6,
+                "extractFailed": 0,
+                "extracted": 9,
+                "classified": 8,
+                "verified": 8,
+                "approved": 4,
+                "rejected": 2,
+                "quarantined": 2,
+                "deferred": 1,
+            },
+            "schemaVersion": 5,
         }
     )
     source = SourceConfig.model_validate(

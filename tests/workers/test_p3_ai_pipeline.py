@@ -644,7 +644,7 @@ def test_full_p3_pipeline_end_to_end_raw_archive_crash_resume_and_migration(
     assert v2_opp["verifiedFree"]["state"] == "verified"  # valid v2 evidence preserved!
     mig_v1 = migrate_run(legacy_v2["runs"][0]).doc
     mig_v2 = migrate_run(legacy_v2["runs"][1]).doc
-    assert mig_v1["schemaVersion"] == 4 and mig_v2["schemaVersion"] == 4
+    assert mig_v1["schemaVersion"] == 5 and mig_v2["schemaVersion"] == 5
     assert mig_v2["stages"]["extract"]["skipped"] == 0
     assert mig_v2["discoveryDomains"] == []
     assert verify_audit_chain(db).valid is True
@@ -916,6 +916,7 @@ def test_extract_all_reason_codes_and_classify_faults_vs_skips(
         "skipped_too_short",
         "skipped_not_opportunity",
         "quota_deferred",
+        "provider_unavailable",
         "provider_error",
         "provider_config_error",
         "invalid_json",
@@ -1105,10 +1106,29 @@ def test_live_style_fixture_15_urls_and_domain_backoff(
     assert res.discovery_domains is not None and len(res.discovery_domains) == 13
     assert all("/" not in d and ":" not in d for d in res.discovery_domains)
 
-    # Verify stored run doc has discoveryDomains & skipped/reasonCodes + deferred reason.
+    # Verify stored run doc has discoveryDomains, carryOver, discoveryFunnel & reasonCodes.
     run_doc = db.collection("runs").document(res.run_id).get().to_dict()
     PipelineRun.model_validate(run_doc)
     assert run_doc is not None and run_doc["discoveryDomains"] == res.discovery_domains
+    assert res.discovery_funnel == {
+        "urlsReturned": 15,
+        "urlsAccepted": 15,
+        "urlsUntrustedRejected": 0,
+        "extractSkipped": 7,
+        "extractFailed": 0,
+        "extracted": 8,
+        "classified": 3,
+        "verified": 3,
+        "approved": 3,
+        "rejected": 0,
+        "quarantined": 0,
+        "deferred": 5,
+    }
+    assert res.carry_over is not None
+    assert res.carry_over["carriedOverFromEarlierRuns"] == 0
+    assert res.carry_over["deferredThisRun"] == 5
+    assert res.carry_over["candidateStates"]["EXTRACTED"] == 5
+    assert res.carry_over["candidateStates"]["PROMOTED"] == 3
 
     # Verify domain backoff persisted for repeat-blocked.example.org after 3 blocked attempts
     dom_doc = (
@@ -1796,5 +1816,295 @@ def test_v3_to_v4_migration_fixture_end_to_end(
     applied = mig_v4.run_migration(db, apply=True)
     assert applied["dryRun"] is False and applied["collections"]["runs"]["updated"] >= 1
     migrated_run = db.collection("runs").document(v3_docs["runs"][0]["id"]).get().to_dict()
-    assert migrated_run is not None and migrated_run["schemaVersion"] == 4
+    assert migrated_run is not None and migrated_run["schemaVersion"] == 5
     PipelineRun.model_validate(migrated_run)
+
+
+def test_gemini_503_retry_backoff_and_groq_tpm_exhausted_defer_sequence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _require_emulator_or_skip()
+    _clear_collections()
+    monkeypatch.setattr("workers.shared.http_client.socket.getaddrinfo", _public_resolver)
+    db = get_firestore_client()
+
+    class _VirtualClock:
+        def __init__(self) -> None:
+            self.now = 50.0
+            self.sleeps: list[float] = []
+
+        def monotonic(self) -> float:
+            return self.now
+
+        def sleep(self, sec: float) -> None:
+            self.sleeps.append(round(sec, 3))
+            self.now += sec
+
+    # Sequence 1: Gemini 503 with Retry-After=2 then 200 -> ok after retry!
+    cfg = load_ai_pipeline_config(
+        {
+            "TAVILY_ENABLED": "false",
+            "GROQ_MIN_INTERVAL_SECONDS": "0.0",
+            "GROQ_MAX_RETRIES": "0",
+            "GEMINI_MAX_RETRIES": "3",
+            "GEMINI_RETRY_BASE_DELAY_SECONDS": "1.0",
+        }
+    )
+    seq1_calls = 0
+
+    def _gem_503_then_200(
+        method: str, url: str, _hdrs: Any, _body: bytes | None
+    ) -> HttpResponse | None:
+        nonlocal seq1_calls
+        if "api.groq.com" in url and method == "POST":
+            return HttpResponse(status=429, headers={}, body=b"{}", final_url=url)
+        if "generativelanguage.googleapis.com" in url and method == "POST":
+            seq1_calls += 1
+            if seq1_calls == 1:
+                return HttpResponse(
+                    status=503,
+                    headers={"retry-after": "2"},
+                    body=b'{"error":{"code":503}}',
+                    final_url=url,
+                )
+            gem_meta = {
+                "title": "Retry Recovered CTF",
+                "category": "ctf",
+                "opportunityKind": "event",
+                "provider": "CTFOrg",
+                "deadline": None,
+                "summary": "Free CTF recovered after 503 retry.",
+                "tags": ["ctf"],
+            }
+            return HttpResponse(
+                status=200,
+                headers={"content-type": "application/json"},
+                body=json.dumps(
+                    {"candidates": [{"content": {"parts": [{"text": json.dumps(gem_meta)}]}}]}
+                ).encode("utf-8"),
+                final_url=url,
+            )
+        return None
+
+    vclock = _VirtualClock()
+    lim1 = ProviderRateLimiter(
+        cfg,
+        sleep_fn=vclock.sleep,
+        monotonic_fn=vclock.monotonic,
+        jitter_fn=lambda lo, hi: 0.2,
+    )
+    ok_after_503 = classify_untrusted_page(
+        raw_or_clean_text="Open cybersecurity CTF competition free entry registration.",
+        url="https://ctf.example.org/503-recover",
+        config=cfg,
+        groq_api_key="gsk_1",
+        gemini_api_key="gem_1",
+        rate_limiter=lim1,
+        transport=MockHttpTransport(_gem_503_then_200),
+    )
+    assert ok_after_503.reason_code == "ok" and ok_after_503.provider == "gemini"
+    assert seq1_calls == 2
+    assert lim1.telemetry["gemini"]["retries"] == 1
+    assert lim1.telemetry["gemini"]["succeeded"] == 1
+    assert vclock.sleeps == [2.0]
+
+    # Sequence 2: Groq TPM budget exhausted -> Gemini 503 x 4 -> deferred cleanly + carried over!
+    url_a = "https://ctf.example.org/seq-ok"
+    url_b = "https://ctf.example.org/seq-503-defer"
+    url_c = "https://ctf.example.org/seq-new-next-run"
+
+    for idx, (u, ts) in enumerate(
+        [
+            (url_a, "2026-12-12T08:00:00Z"),
+            (url_b, "2026-12-12T08:05:00Z"),
+        ]
+    ):
+        cid = deterministic_id(u)
+        db.collection("candidates").document(cid).set(
+            {
+                "id": cid,
+                "url": u,
+                "sourceId": "tavily-discovery",
+                "state": "EXTRACTED",
+                "retries": idx * 0,
+                "extractedAt": ts,
+                "deferredCount": 0,
+                "extractMeta": {
+                    "contentHash": "d" * 64,
+                    "sizeBytes": 160,
+                    "extractor": "own_fetcher",
+                    "excerpts": [
+                        {
+                            "text": (
+                                "Free of charge registration for cybersecurity competition teams."
+                            ),
+                            "offset": 0,
+                        }
+                    ],
+                },
+                "schemaVersion": 4,
+            }
+        )
+
+    gem_503_attempts = 0
+
+    def _groq_exhaust_then_gem_503(
+        method: str, url: str, _hdrs: Any, body: bytes | None
+    ) -> HttpResponse | None:
+        nonlocal gem_503_attempts
+        if url.endswith("/v1beta/models") and method == "GET":
+            return _gemini_models_ok_response(url)
+        if "api.groq.com" in url and method == "POST":
+            meta = {
+                "title": "First Open CTF",
+                "category": "ctf",
+                "opportunityKind": "event",
+                "provider": "CTFOrg",
+                "deadline": None,
+                "summary": "Free CTF event.",
+                "tags": ["ctf"],
+            }
+            return HttpResponse(
+                status=200,
+                headers={
+                    "content-type": "application/json",
+                    "x-ratelimit-limit-tokens": "8000",
+                    "x-ratelimit-remaining-tokens": "500",
+                    "x-ratelimit-reset-tokens": "50s",
+                },
+                body=json.dumps({"choices": [{"message": {"content": json.dumps(meta)}}]}).encode(
+                    "utf-8"
+                ),
+                final_url=url,
+            )
+        if "generativelanguage.googleapis.com" in url and method == "POST":
+            gem_503_attempts += 1
+            return HttpResponse(
+                status=503,
+                headers={"retry-after": "1"},
+                body=b'{"error":{"code":503}}',
+                final_url=url,
+            )
+        return None
+
+    run1 = run_pipeline(
+        db,
+        trigger="cron",
+        config=cfg,
+        transport=MockHttpTransport(_groq_exhaust_then_gem_503),
+        groq_api_key="gsk_1",
+        gemini_api_key="gem_1",
+        sleep_fn=lambda _: None,
+    )
+    assert gem_503_attempts == 4  # 1 initial + 3 retries max
+    assert run1.status == "completed"
+    assert run1.failure_rate == 0.0
+    assert resolve_exit_code(run1, 0.20) == 0
+    assert run1.stages["classify"]["failed"] == 0
+    assert run1.stages["classify"]["reasonCodes"] == {"ok": 1, "provider_unavailable": 1}
+    assert run1.carry_over is not None
+    assert run1.carry_over["deferredThisRun"] == 1
+    assert run1.ai_providers is not None
+    assert run1.ai_providers["gemini"]["retries"] == 3
+
+    cid_b = deterministic_id(url_b)
+    b_doc = db.collection("candidates").document(cid_b).get().to_dict()
+    assert b_doc is not None and b_doc["state"] == "EXTRACTED"
+    assert b_doc["deferredCount"] == 1 and b_doc["retries"] == 0
+    assert "provider_unavailable:" in str(b_doc["lastError"])
+
+    # Next run extracts new url_c, AND carry-over queue retries url_b (oldest) BEFORE url_c!
+    cid_c = deterministic_id(url_c)
+    db.collection("candidates").document(cid_c).set(
+        {
+            "id": cid_c,
+            "url": url_c,
+            "sourceId": "tavily-discovery",
+            "state": "DISCOVERED",
+            "retries": 0,
+            "schemaVersion": 4,
+        }
+    )
+    classify_order: list[str] = []
+
+    def _run2_ok(method: str, url: str, _hdrs: Any, body: bytes | None) -> HttpResponse | None:
+        if url.endswith("/v1beta/models") and method == "GET":
+            return _gemini_models_ok_response(url)
+        if url == url_c and method == "GET":
+            return HttpResponse(
+                status=200,
+                headers={"content-type": "text/html"},
+                body=(
+                    b"<html><body><h1>New Open CTF 2026</h1>"
+                    b"<p>Free registration for all security students.</p></body></html>"
+                ),
+                final_url=url,
+            )
+        if "api.groq.com" in url and method == "POST":
+            prompt = str(json.loads((body or b"{}").decode("utf-8"))["messages"][1]["content"])
+            for cand_u in (url_b, url_c):
+                if cand_u in prompt:
+                    classify_order.append(cand_u)
+            meta = {
+                "title": "Carried Over CTF",
+                "category": "ctf",
+                "opportunityKind": "event",
+                "provider": "CTFOrg",
+                "deadline": None,
+                "summary": "Zero-fee CTF event.",
+                "tags": ["ctf"],
+            }
+            return HttpResponse(
+                status=200,
+                headers={"content-type": "application/json"},
+                body=json.dumps({"choices": [{"message": {"content": json.dumps(meta)}}]}).encode(
+                    "utf-8"
+                ),
+                final_url=url,
+            )
+        return None
+
+    run2 = run_pipeline(
+        db,
+        trigger="cron",
+        config=cfg,
+        transport=MockHttpTransport(_run2_ok),
+        groq_api_key="gsk_1",
+        gemini_api_key="gem_1",
+        now=datetime(2026, 12, 13, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert classify_order == [url_b, url_c]
+    assert run2.status == "completed"
+    assert run2.carry_over is not None
+    assert run2.carry_over["carriedOverFromEarlierRuns"] == 1
+    assert run2.carry_over["deferredThisRun"] == 0
+    assert run2.carry_over["candidateStates"]["PROMOTED"] >= 2
+
+
+def test_v4_to_v5_migration_fixture_end_to_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _require_emulator_or_skip()
+    _clear_collections()
+    monkeypatch.setattr("workers.shared.http_client.socket.getaddrinfo", _public_resolver)
+    db = get_firestore_client()
+
+    v4_docs = json.loads((FIXTURES_P3 / "legacy_v4_docs.json").read_text("utf-8"))
+    for r_doc in v4_docs["runs"]:
+        db.collection("runs").document(r_doc["id"]).set(r_doc)
+
+    mig_v5 = importlib.import_module("migrations.004_migrate_runs_v4_to_v5")
+    dry = mig_v5.run_migration(db, apply=False)
+    assert dry["dryRun"] is True and dry["writes"] == 0
+    assert dry["collections"]["runs"]["needsMigration"] == 1
+
+    applied = mig_v5.run_migration(db, apply=True)
+    assert applied["dryRun"] is False and applied["collections"]["runs"]["updated"] == 1
+    migrated = db.collection("runs").document(v4_docs["runs"][0]["id"]).get().to_dict()
+    assert migrated is not None and migrated["schemaVersion"] == 5
+    PipelineRun.model_validate(migrated)
+
+    # Idempotent second dry-run shows 0 remaining migrations!
+    recheck = mig_v5.run_migration(db, apply=False)
+    assert recheck["collections"]["runs"]["needsMigration"] == 0

@@ -1,0 +1,63 @@
+{
+  "description": "Pre-existing P3 (v4) PipelineRun document for v4 -> v5 migration regression testing.",
+  "runs": [
+    {
+      "id": "legacy-v4-run",
+      "trigger": "cron",
+      "startedAt": "2026-12-12T09:24:48Z",
+      "finishedAt": "2026-12-12T09:26:00Z",
+      "stages": {
+        "extract": {
+          "processed": 18,
+          "succeeded": 12,
+          "skipped": 6,
+          "failed": 0,
+          "durationMs": 600,
+          "reasonCodes": { "ok": 12, "http_4xx": 6 },
+          "errors": []
+        },
+        "classify": {
+          "processed": 12,
+          "succeeded": 6,
+          "skipped": 5,
+          "failed": 1,
+          "durationMs": 900,
+          "reasonCodes": { "ok": 6, "quota_deferred": 5, "provider_error": 1 },
+          "errors": ["cand:groq_tpm_budget_exhausted+gemini_http_503"]
+        }
+      },
+      "status": "completed_with_errors",
+      "quota": {
+        "reads": 45,
+        "writes": 30,
+        "batchedCommits": 4,
+        "maxReads": 6000,
+        "maxWrites": 2500
+      },
+      "aiProviders": {
+        "groq": {
+          "calls": 8,
+          "succeeded": 6,
+          "retries": 1,
+          "estimatedPromptTokens": 6200,
+          "estimatedCompletionTokens": 700,
+          "observedTokens": 6900,
+          "rateLimitHits": 1,
+          "configErrors": 0
+        },
+        "gemini": {
+          "calls": 1,
+          "succeeded": 0,
+          "retries": 0,
+          "estimatedPromptTokens": 800,
+          "estimatedCompletionTokens": 0,
+          "observedTokens": 0,
+          "rateLimitHits": 0,
+          "configErrors": 0
+        }
+      },
+      "discoveryDomains": ["ctftime.org"],
+      "schemaVersion": 4
+    }
+  ]
+}

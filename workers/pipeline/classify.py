@@ -32,6 +32,7 @@ CLASSIFY_REASON_CODES: tuple[str, ...] = (
     "skipped_too_short",
     "skipped_not_opportunity",
     "quota_deferred",
+    "provider_unavailable",
     "provider_error",
     "provider_config_error",
     "invalid_json",
@@ -90,6 +91,10 @@ _SYS_RNG = secrets.SystemRandom()
 
 class _QuotaRateLimitError(RuntimeError):
     """Provider returned HTTP 429 or minute token budget exhausted."""
+
+
+class _ProviderUnavailableError(RuntimeError):
+    """Transient upstream 5xx / timeout after retry budget exhausted."""
 
 
 class _ProviderConfigError(RuntimeError):
@@ -253,6 +258,22 @@ class ProviderRateLimiter:
         self.groq_disabled_reason: str | None = None
         self.gemini_disabled_reason: str | None = None
         self.gemini_budget_exhausted: bool = False
+        self.gemini_unavailable_reason: str | None = None
+
+    def compute_retry_wait(
+        self,
+        attempt: int,
+        *,
+        retry_after: float | None = None,
+        reset_tokens: float | None = None,
+        base_delay: float = 1.0,
+        min_interval: float = 0.0,
+    ) -> float:
+        """Compute bounded exponential backoff with jitter honoring server Retry-After."""
+        server_wait = max([w for w in (retry_after, reset_tokens) if w is not None], default=0.0)
+        jitter = self.jitter_fn(0.0, 0.5 * base_delay) if base_delay > 0 else 0.0
+        exp_wait = base_delay * (2**attempt) + jitter if base_delay > 0 else 0.0
+        return max(server_wait, exp_wait, min_interval)
 
     def _maybe_roll_minute_window(self, now: float) -> None:
         if now - self.window_started_at >= 60.0 and (self.reset_at is None or now >= self.reset_at):
@@ -619,6 +640,7 @@ def _call_groq_paced(
         raise _QuotaRateLimitError(block_reason or "groq_tpm_budget_exhausted")
 
     max_retries = max(0, min(3, config.groq_max_retries))
+    json_retries = 0
     for attempt in range(max_retries + 1):
         if attempt == 0:
             limiter.pace_groq()
@@ -641,11 +663,13 @@ def _call_groq_paced(
         if resp.status == 429:
             limiter.record_call("groq", est_prompt_tokens=est_prompt)
             limiter.telemetry["groq"]["rateLimitHits"] += 1
-            server_wait = max([w for w in (retry_after, reset_tok) if w is not None], default=0.0)
-            base_delay = config.groq_retry_base_delay_seconds
-            jitter = limiter.jitter_fn(0.0, 0.5 * base_delay) if base_delay > 0 else 0.0
-            exp_wait = base_delay * (2**attempt) + jitter if base_delay > 0 else 0.0
-            wait_s = max(server_wait, exp_wait, config.groq_min_interval_seconds)
+            wait_s = limiter.compute_retry_wait(
+                attempt,
+                retry_after=retry_after,
+                reset_tokens=reset_tok,
+                base_delay=config.groq_retry_base_delay_seconds,
+                min_interval=config.groq_min_interval_seconds,
+            )
             if attempt >= max_retries or wait_s > config.groq_max_retry_wait_seconds:
                 limiter.groq_budget_exhausted = True
                 limiter.groq_exhausted_detail = "groq_http_429"
@@ -663,21 +687,35 @@ def _call_groq_paced(
             payload = json.loads(resp.body.decode("utf-8", errors="replace"))
             choices = payload.get("choices") or []
             content = str(((choices[0] or {}).get("message") or {}).get("content") or "")
-        except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+            parsed_meta = _validate_llm_json(content)
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            est_comp = estimate_tokens(content)
+            obs_total = int(usage.get("total_tokens") or (est_prompt + est_comp))
+            limiter.record_call(
+                "groq",
+                est_prompt_tokens=int(usage.get("prompt_tokens") or est_prompt),
+                est_completion_tokens=int(usage.get("completion_tokens") or est_comp),
+                observed_tokens=obs_total,
+                succeeded=True,
+            )
+            return parsed_meta
+        except _InjectionLeakError:
+            raise
+        except (
+            _InvalidModelJsonError,
+            json.JSONDecodeError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            if json_retries < 1:
+                json_retries += 1
+                limiter.telemetry["groq"]["retries"] += 1
+                continue
+            if isinstance(exc, _InvalidModelJsonError):
+                raise
             limiter.record_call("groq", est_prompt_tokens=est_prompt)
             raise _InvalidModelJsonError("groq_malformed_envelope") from exc
-
-        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-        est_comp = estimate_tokens(content)
-        obs_total = int(usage.get("total_tokens") or (est_prompt + est_comp))
-        limiter.record_call(
-            "groq",
-            est_prompt_tokens=int(usage.get("prompt_tokens") or est_prompt),
-            est_completion_tokens=int(usage.get("completion_tokens") or est_comp),
-            observed_tokens=obs_total,
-            succeeded=True,
-        )
-        return _validate_llm_json(content)
 
     limiter.groq_budget_exhausted = True
     limiter.groq_exhausted_detail = "groq_http_429"
@@ -696,6 +734,8 @@ def _call_gemini(
         raise _ProviderConfigError(limiter.gemini_disabled_reason)
     if limiter.gemini_budget_exhausted:
         raise _QuotaRateLimitError("gemini_http_429")
+    if limiter.gemini_unavailable_reason is not None:
+        raise _ProviderUnavailableError(limiter.gemini_unavailable_reason)
 
     model_id = config.gemini_model.strip().removeprefix("models/")
     url = f"{config.gemini_api_base_url.rstrip('/')}/models/{model_id}:generateContent"
@@ -717,56 +757,127 @@ def _call_gemini(
         }
     ).encode("utf-8")
     est_prompt = estimate_tokens(_SYSTEM_PROMPT + user_prompt)
-    resp = safe_fetch(
-        url,
-        method="POST",
-        body=body,
-        extra_headers={
-            "x-goog-api-key": api_key.strip(),
-            "Content-Type": "application/json",
-        },
-        timeout=config.ai_request_timeout_seconds,
-        max_bytes=512 * 1024,
-        transport=transport,
-    )
-    if resp.status in {401, 403, 404}:
-        limiter.record_call("gemini", est_prompt_tokens=est_prompt)
-        limiter.telemetry["gemini"]["configErrors"] += 1
-        limiter.gemini_disabled_reason = f"gemini_http_{resp.status}"
-        raise _ProviderConfigError(f"gemini_http_{resp.status}")
-    if resp.status == 429:
-        limiter.record_call("gemini", est_prompt_tokens=est_prompt)
-        limiter.telemetry["gemini"]["rateLimitHits"] += 1
-        limiter.gemini_budget_exhausted = True
-        raise _QuotaRateLimitError("gemini_http_429")
-    if resp.status < 200 or resp.status >= 300:
-        limiter.record_call("gemini", est_prompt_tokens=est_prompt)
-        raise RuntimeError(f"gemini_http_{resp.status}")
-    try:
-        payload = json.loads(resp.body.decode("utf-8", errors="replace"))
-        candidates = payload.get("candidates") or []
-        parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
-        content = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
-    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
-        limiter.record_call("gemini", est_prompt_tokens=est_prompt)
-        raise _InvalidModelJsonError("gemini_malformed_envelope") from exc
+    max_retries = max(0, min(3, config.gemini_max_retries))
+    json_retries = 0
 
-    umeta = payload.get("usageMetadata") if isinstance(payload.get("usageMetadata"), dict) else {}
-    est_comp = estimate_tokens(content)
-    obs_total = int(umeta.get("totalTokenCount") or (est_prompt + est_comp))
-    limiter.record_call(
-        "gemini",
-        est_prompt_tokens=int(umeta.get("promptTokenCount") or est_prompt),
-        est_completion_tokens=int(umeta.get("candidatesTokenCount") or est_comp),
-        observed_tokens=obs_total,
-        succeeded=True,
-    )
-    return _validate_llm_json(content)
+    for attempt in range(max_retries + 1):
+        try:
+            resp = safe_fetch(
+                url,
+                method="POST",
+                body=body,
+                extra_headers={
+                    "x-goog-api-key": api_key.strip(),
+                    "Content-Type": "application/json",
+                },
+                timeout=config.ai_request_timeout_seconds,
+                max_bytes=512 * 1024,
+                transport=transport,
+            )
+        except TimeoutError as exc:
+            limiter.record_call("gemini", est_prompt_tokens=est_prompt)
+            wait_s = limiter.compute_retry_wait(
+                attempt, base_delay=config.gemini_retry_base_delay_seconds
+            )
+            if attempt >= max_retries or wait_s > config.gemini_max_retry_wait_seconds:
+                limiter.gemini_unavailable_reason = "gemini_timeout"
+                raise _ProviderUnavailableError("gemini_timeout") from exc
+            limiter.telemetry["gemini"]["retries"] += 1
+            if wait_s > 0:
+                limiter.sleep_fn(wait_s)
+            continue
+
+        if resp.status in {401, 403, 404}:
+            limiter.record_call("gemini", est_prompt_tokens=est_prompt)
+            limiter.telemetry["gemini"]["configErrors"] += 1
+            limiter.gemini_disabled_reason = f"gemini_http_{resp.status}"
+            raise _ProviderConfigError(f"gemini_http_{resp.status}")
+
+        if resp.status == 429:
+            limiter.record_call("gemini", est_prompt_tokens=est_prompt)
+            limiter.telemetry["gemini"]["rateLimitHits"] += 1
+            retry_after = parse_rate_limit_duration_seconds(_header_ci(resp.headers, "retry-after"))
+            wait_s = limiter.compute_retry_wait(
+                attempt,
+                retry_after=retry_after,
+                base_delay=config.gemini_retry_base_delay_seconds,
+            )
+            if attempt >= max_retries or wait_s > config.gemini_max_retry_wait_seconds:
+                limiter.gemini_budget_exhausted = True
+                raise _QuotaRateLimitError("gemini_http_429")
+            limiter.telemetry["gemini"]["retries"] += 1
+            if wait_s > 0:
+                limiter.sleep_fn(wait_s)
+            continue
+
+        if resp.status in {500, 502, 503, 504}:
+            limiter.record_call("gemini", est_prompt_tokens=est_prompt)
+            retry_after = parse_rate_limit_duration_seconds(_header_ci(resp.headers, "retry-after"))
+            wait_s = limiter.compute_retry_wait(
+                attempt,
+                retry_after=retry_after,
+                base_delay=config.gemini_retry_base_delay_seconds,
+            )
+            if attempt >= max_retries or wait_s > config.gemini_max_retry_wait_seconds:
+                limiter.gemini_unavailable_reason = f"gemini_http_{resp.status}"
+                raise _ProviderUnavailableError(f"gemini_http_{resp.status}")
+            limiter.telemetry["gemini"]["retries"] += 1
+            if wait_s > 0:
+                limiter.sleep_fn(wait_s)
+            continue
+
+        if resp.status < 200 or resp.status >= 300:
+            limiter.record_call("gemini", est_prompt_tokens=est_prompt)
+            raise RuntimeError(f"gemini_http_{resp.status}")
+
+        try:
+            payload = json.loads(resp.body.decode("utf-8", errors="replace"))
+            candidates = payload.get("candidates") or []
+            parts = ((candidates[0] or {}).get("content") or {}).get("parts") or []
+            content = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+            parsed_meta = _validate_llm_json(content)
+            umeta = (
+                payload.get("usageMetadata")
+                if isinstance(payload.get("usageMetadata"), dict)
+                else {}
+            )
+            est_comp = estimate_tokens(content)
+            obs_total = int(umeta.get("totalTokenCount") or (est_prompt + est_comp))
+            limiter.record_call(
+                "gemini",
+                est_prompt_tokens=int(umeta.get("promptTokenCount") or est_prompt),
+                est_completion_tokens=int(umeta.get("candidatesTokenCount") or est_comp),
+                observed_tokens=obs_total,
+                succeeded=True,
+            )
+            return parsed_meta
+        except _InjectionLeakError:
+            raise
+        except (
+            _InvalidModelJsonError,
+            json.JSONDecodeError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            if json_retries < 1:
+                json_retries += 1
+                limiter.telemetry["gemini"]["retries"] += 1
+                continue
+            if isinstance(exc, _InvalidModelJsonError):
+                raise
+            limiter.record_call("gemini", est_prompt_tokens=est_prompt)
+            raise _InvalidModelJsonError("gemini_malformed_envelope") from exc
+
+    limiter.gemini_unavailable_reason = "gemini_http_503"
+    raise _ProviderUnavailableError("gemini_http_503")
 
 
 def _classify_exception(exc: Exception, prefix: str) -> tuple[str, str]:
     if isinstance(exc, _ProviderConfigError):
         return "provider_config_error", str(exc)
+    if isinstance(exc, _ProviderUnavailableError):
+        return "provider_unavailable", str(exc)
     if isinstance(exc, _QuotaRateLimitError):
         return "quota_deferred", str(exc)
     if isinstance(exc, _InjectionLeakError):
