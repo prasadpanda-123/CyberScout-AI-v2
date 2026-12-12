@@ -16,7 +16,11 @@ from urllib.parse import urlsplit
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from packages.schemas.generated.python import Candidate, Opportunity
-from workers.pipeline.classify import CLASSIFY_REASON_CODES, classify_untrusted_page
+from workers.pipeline.classify import (
+    CLASSIFY_REASON_CODES,
+    ProviderRateLimiter,
+    classify_untrusted_page,
+)
 from workers.pipeline.collectors import (
     COLLECTOR_ORDER,
     CollectOutcome,
@@ -155,6 +159,14 @@ class PipelineContext:
     )
     raw_archive_result: RawArchiveResult | None = None
     discovery_domains: list[str] = field(default_factory=list)
+    ai_rate_limiter: ProviderRateLimiter | None = None
+    provider_config_error: bool = False
+    provider_config_errors: list[str] = field(default_factory=list)
+
+    def get_rate_limiter(self) -> ProviderRateLimiter:
+        if self.ai_rate_limiter is None:
+            self.ai_rate_limiter = ProviderRateLimiter(self.config)
+        return self.ai_rate_limiter
 
     def is_holder_running(self, holder: str) -> bool:
         """Return True only when the lease-holding run doc exists and is still running."""
@@ -626,6 +638,8 @@ class ExtractStage(Stage):
                         },
                         "lastError": None,
                         "lease": None,
+                        "extractedAt": str(cand.get("extractedAt") or now_iso),
+                        "deferredCount": int(cand.get("deferredCount") or 0),
                         "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                     }
                 ).model_dump(mode="json")
@@ -712,11 +726,19 @@ class ClassifyStage(Stage):
     name = "classify"
 
     def select(self, ctx: PipelineContext) -> list[dict[str, Any]]:
-        return _select_ready_candidates(ctx, "EXTRACTED")
+        selected = _select_ready_candidates(ctx, "EXTRACTED")
+        # Oldest-first carry-over ordering: earliest extractedAt / oldest item retried first.
+        return sorted(
+            selected,
+            key=lambda c: (str(c.get("extractedAt") or ""), str(c["id"])),
+        )
 
     def process(self, ctx: PipelineContext, items: list[Any]) -> dict[str, Any]:
         updates: list[dict[str, Any]] = []
         reason_counts: dict[str, int] = {}
+        limiter = ctx.get_rate_limiter()
+        now_iso = iso_utc(ctx.now)
+
         for cand in items:
             cand_id = str(cand["id"])
             try:
@@ -765,12 +787,17 @@ class ClassifyStage(Stage):
                     groq_api_key=ctx.groq_api_key,
                     gemini_api_key=ctx.gemini_api_key,
                     ai_calls_used=ctx.ai_budgets["aiClassifications"],
+                    rate_limiter=limiter,
                     transport=ctx.transport,
                 )
                 if res.consumed_ai_call:
                     ctx.ai_budgets["aiClassifications"] += 1
                 if res.fallback_used:
                     ctx.ai_budgets["aiFallbacks"] += 1
+                if res.provider_config_error:
+                    ctx.provider_config_error = True
+                    if res.detail_code:
+                        ctx.provider_config_errors.append(res.detail_code)
 
                 reason_code = (
                     res.reason_code
@@ -797,10 +824,13 @@ class ClassifyStage(Stage):
                 )
 
                 retries = int(cand.get("retries", 0))
+                deferred_count = int(cand.get("deferredCount") or 0)
+                extracted_at = str(cand.get("extractedAt") or now_iso)
                 next_state = "CLASSIFIED"
                 outcome_kind = "ok"
                 last_err: str | None = None
                 verification_doc = cand.get("verification")
+                next_classification: dict[str, Any] | None = res.metadata
 
                 if reason_code == "ok":
                     outcome_kind = "ok"
@@ -829,25 +859,27 @@ class ClassifyStage(Stage):
                 elif reason_code == "quota_deferred":
                     outcome_kind = "skipped"
                     last_err = f"quota_deferred:{detail_code}"
-                    if "429" in detail_code or detail_code == "ai_run_cap_reached":
-                        retries += 1
-                        # Defer transient rate limits/caps to EXTRACTED until retries exhausted.
-                        next_state = "CLASSIFIED" if retries >= MAX_RETRIES else "EXTRACTED"
-                    else:
-                        # No AI keys configured -> continue deterministically through CLASSIFIED.
+                    if detail_code == "no_ai_provider_configured":
                         next_state = "CLASSIFIED"
+                    else:
+                        # Carry-over queue stays EXTRACTED (oldest-first retry next run).
+                        next_state = "EXTRACTED"
+                        deferred_count += 1
+                        next_classification = cand.get("classification")
                 else:
-                    # provider_error / invalid_json are unexpected AI infrastructure/schema faults.
+                    # Config/auth (404/401/403), provider_error, invalid_json count as faults.
                     outcome_kind = "failed"
                     retries += 1
                     last_err = f"{reason_code}:{detail_code}"
+                    if reason_code == "provider_config_error":
+                        ctx.provider_config_error = True
                     next_state = "FAILED" if retries >= MAX_RETRIES else "EXTRACTED"
 
                 updated_doc = Candidate.model_validate(
                     {
                         **cand,
                         "state": next_state,
-                        "classification": res.metadata,
+                        "classification": next_classification,
                         "classificationSafety": {
                             "provider": res.provider,
                             "model": res.model,
@@ -859,6 +891,8 @@ class ClassifyStage(Stage):
                         "retries": retries,
                         "lastError": last_err,
                         "lease": None,
+                        "extractedAt": extracted_at,
+                        "deferredCount": deferred_count,
                         "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
                     }
                 ).model_dump(mode="json")
@@ -902,6 +936,7 @@ class ClassifyStage(Stage):
                     "counts": {
                         "selected": len(items),
                         "reason_codes": dict(sorted(reason_counts.items())),
+                        "ai_providers": limiter.telemetry,
                     },
                 },
             )

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from typing_extensions import TypeAliasType
@@ -41,6 +41,7 @@ class Status(StrEnum):
     running = 'running'
     completed = 'completed'
     completed_with_errors = 'completed_with_errors'
+    completed_with_provider_errors = 'completed_with_provider_errors'
     failed = 'failed'
 
 
@@ -100,5 +101,6 @@ class PipelineRun(BaseModel):
     quota: Quota | None = None
     rawArchive: RawArchive | None = None
     aiBudgets: AiBudgets | None = None
+    aiProviders: dict[str, Any] | None = None
     discoveryDomains: list[str] | None = []
-    schemaVersion: Annotated[int, Field(ge=3)]
+    schemaVersion: Annotated[int, Field(ge=4)]

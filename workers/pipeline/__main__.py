@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Sequence
 
+from workers.pipeline.classify import check_gemini_model_available
+from workers.pipeline.config import load_ai_pipeline_config
 from workers.pipeline.runner import DEFAULT_FAILURE_RATE_THRESHOLD, PipelineResult, run_pipeline
 from workers.shared.firestore_client import get_firestore_client
 
 
 def resolve_exit_code(result: PipelineResult, failure_threshold: float) -> int:
-    """Exit non-zero only for infra failures or stage error rates exceeding threshold."""
-    if result.infra_failed or result.status == "failed":
+    """Exit non-zero for infra failures, provider misconfigs, or fault rates above threshold."""
+    if result.infra_failed or result.status in {"failed", "completed_with_provider_errors"}:
         return 1
     if result.status == "completed":
         return 0
@@ -41,7 +44,45 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=DEFAULT_FAILURE_RATE_THRESHOLD,
         help="Maximum allowed stage failure rate before returning exit code 1 (default 0.20).",
     )
+    parser.add_argument(
+        "--check-providers",
+        action="store_true",
+        help="Validate configured AI provider models and exit 1 on misconfiguration.",
+    )
     args = parser.parse_args(argv)
+
+    if args.check_providers:
+        cfg = load_ai_pipeline_config(os.environ)
+        gem_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        if not gem_key:
+            print(
+                json.dumps(
+                    {
+                        "provider": "gemini",
+                        "model": cfg.gemini_model,
+                        "ok": False,
+                        "reasonCode": "provider_config_error",
+                        "detailCode": "missing_gemini_api_key",
+                    }
+                )
+            )
+            return 1
+        check = check_gemini_model_available(config=cfg, api_key=gem_key)
+        print(
+            json.dumps(
+                {
+                    "provider": check.provider,
+                    "model": check.model,
+                    "ok": check.ok,
+                    "reasonCode": check.reason_code,
+                    "detailCode": check.detail_code,
+                    "httpStatus": check.http_status,
+                    "availableCount": check.available_count,
+                    "sampleModels": list(check.sample_models),
+                }
+            )
+        )
+        return 0 if check.ok else 1
 
     db = get_firestore_client()
     try:
@@ -68,6 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "writes": result.writes,
                 "batchedCommits": result.batched_commits,
                 "discoveryDomains": result.discovery_domains or [],
+                "aiProviders": result.ai_providers or {},
                 "stages": {
                     k: {
                         "processed": v["processed"],

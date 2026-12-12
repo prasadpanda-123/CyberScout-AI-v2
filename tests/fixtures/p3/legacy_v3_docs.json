@@ -1,0 +1,63 @@
+{
+  "description": "Pre-existing P3 (v3) Candidate and PipelineRun docs for v3 -> v4 migration testing.",
+  "candidates": [
+    {
+      "id": "6666666666666666666666666666666666666666666666666666666666666666",
+      "url": "https://ctf.example.org/legacy-v3-carryover",
+      "sourceId": "tavily-discovery",
+      "state": "EXTRACTED",
+      "markdownHash": "7777777777777777777777777777777777777777777777777777777777777777",
+      "extractMeta": {
+        "contentHash": "7777777777777777777777777777777777777777777777777777777777777777",
+        "sizeBytes": 120,
+        "extractor": "own_fetcher",
+        "excerpts": [
+          {
+            "text": "Free registration for open cybersecurity competition teams.",
+            "offset": 0
+          }
+        ]
+      },
+      "rawRef": null,
+      "classification": null,
+      "classificationSafety": null,
+      "review": null,
+      "verification": null,
+      "retries": 0,
+      "lastError": null,
+      "promotedOppId": null,
+      "sourceScoreHint": 0.8,
+      "lease": null,
+      "schemaVersion": 3
+    }
+  ],
+  "runs": [
+    {
+      "id": "legacy-v3-run",
+      "trigger": "cron",
+      "startedAt": "2026-12-12T08:35:07Z",
+      "finishedAt": "2026-12-12T08:36:00Z",
+      "stages": {
+        "extract": {
+          "processed": 15,
+          "succeeded": 8,
+          "skipped": 7,
+          "failed": 0,
+          "durationMs": 400,
+          "reasonCodes": { "ok": 8, "http_4xx": 7 },
+          "errors": []
+        }
+      },
+      "status": "completed",
+      "quota": {
+        "reads": 30,
+        "writes": 20,
+        "batchedCommits": 2,
+        "maxReads": 6000,
+        "maxWrites": 2500
+      },
+      "discoveryDomains": ["ctftime.org"],
+      "schemaVersion": 3
+    }
+  ]
+}

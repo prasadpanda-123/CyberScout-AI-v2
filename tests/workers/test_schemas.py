@@ -77,7 +77,9 @@ def test_all_generated_models_instantiate() -> None:
             "sourceId": "github",
             "state": "DISCOVERED",
             "retries": 0,
-            "schemaVersion": 3,
+            "extractedAt": "2026-12-12T00:00:00Z",
+            "deferredCount": 0,
+            "schemaVersion": 4,
         }
     )
     assert candidate.state.value == "DISCOVERED"
@@ -126,9 +128,21 @@ def test_all_generated_models_instantiate() -> None:
             "trigger": "cron",
             "startedAt": "2026-11-29T00:00:00Z",
             "stages": {},
-            "status": "running",
+            "status": "completed_with_provider_errors",
             "discoveryDomains": ["ctftime.org"],
-            "schemaVersion": 3,
+            "aiProviders": {
+                "groq": {
+                    "calls": 1,
+                    "succeeded": 0,
+                    "retries": 0,
+                    "estimatedPromptTokens": 100,
+                    "estimatedCompletionTokens": 0,
+                    "observedTokens": 0,
+                    "rateLimitHits": 1,
+                    "configErrors": 0,
+                }
+            },
+            "schemaVersion": 4,
         }
     )
     source = SourceConfig.model_validate(
@@ -141,7 +155,7 @@ def test_all_generated_models_instantiate() -> None:
             "schemaVersion": 1,
         }
     )
-    assert run.status.value == "running"
+    assert run.status.value == "completed_with_provider_errors"
     assert source.enabled is True
     seed_cfg = FeedSeedConfig.model_validate({"schemaVersion": 1, "feeds": []})
     assert seed_cfg.feeds == []

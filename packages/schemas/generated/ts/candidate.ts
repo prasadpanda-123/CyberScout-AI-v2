@@ -66,5 +66,7 @@ export interface Candidate {
     holder: string;
     expiresAt: string;
   } | null;
+  extractedAt?: string | null;
+  deferredCount?: number;
   schemaVersion: number;
 }

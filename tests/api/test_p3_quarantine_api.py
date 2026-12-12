@@ -158,7 +158,7 @@ def test_quarantine_review_list_view_and_audited_overrides(
                 },
                 "retries": 0,
                 "lastError": reason,
-                "schemaVersion": 3,
+                "schemaVersion": 4,
             }
         ).model_dump(mode="json")
         db.collection("candidates").document(cid).set(cand)

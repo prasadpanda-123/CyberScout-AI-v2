@@ -1,4 +1,4 @@
-"""Pure, idempotent read-time and batch schema migrations (v1/v2 -> v3) for P2/P3 workers."""
+"""Pure, idempotent read-time and batch schema migrations (v1-v3 -> v3/v4) for P2/P3 workers."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from pydantic import ValidationError
 from packages.schemas.generated.python import Candidate, Opportunity, PipelineRun
 
 CURRENT_OPPORTUNITY_SCHEMA_VERSION = 3
-CURRENT_CANDIDATE_SCHEMA_VERSION = 3
-CURRENT_RUN_SCHEMA_VERSION = 3
+CURRENT_CANDIDATE_SCHEMA_VERSION = 4
+CURRENT_RUN_SCHEMA_VERSION = 4
 
 _VALID_CATEGORIES = frozenset(
     {"ctf", "bounty", "internship", "cert", "training", "grant", "conference", "resource"}
@@ -458,6 +458,8 @@ def migrate_candidate(
         "promotedOppId": promoted_opp,
         "sourceScoreHint": raw.get("sourceScoreHint"),
         "lease": raw.get("lease"),
+        "extractedAt": raw.get("extractedAt") if isinstance(raw.get("extractedAt"), str) else None,
+        "deferredCount": max(0, int(raw.get("deferredCount") or 0)),
         "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
     }
 
@@ -478,6 +480,8 @@ def migrate_candidate(
             "review": None,
             "verification": None,
             "lastError": "invalid_legacy_candidate",
+            "extractedAt": None,
+            "deferredCount": 0,
             "schemaVersion": CURRENT_CANDIDATE_SCHEMA_VERSION,
         }
         validated = Candidate.model_validate(fallback_doc).model_dump(mode="json")
@@ -507,7 +511,13 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
     if raw_status == "partial":
         raw_status = "completed_with_errors"
         reasons.append("migrated_partial_status")
-    elif raw_status not in {"running", "completed", "completed_with_errors", "failed"}:
+    elif raw_status not in {
+        "running",
+        "completed",
+        "completed_with_errors",
+        "completed_with_provider_errors",
+        "failed",
+    }:
         raw_status = "failed"
         reasons.append("unknown_enum:run.status")
 
@@ -538,6 +548,7 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
         "quota": raw.get("quota"),
         "rawArchive": raw.get("rawArchive"),
         "aiBudgets": raw.get("aiBudgets"),
+        "aiProviders": raw.get("aiProviders"),
         "discoveryDomains": [str(d) for d in list(raw.get("discoveryDomains") or [])],
         "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
     }
@@ -555,6 +566,7 @@ def migrate_run(doc: Mapping[str, Any], *, now: datetime | None = None) -> Migra
             "quota": None,
             "rawArchive": None,
             "aiBudgets": None,
+            "aiProviders": None,
             "discoveryDomains": [],
             "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
         }

@@ -15,6 +15,7 @@ from typing import Any
 from google.cloud import firestore
 
 from packages.schemas.generated.python import PipelineRun
+from workers.pipeline.classify import ProviderRateLimiter, check_gemini_model_available
 from workers.pipeline.collectors import (
     DEFAULT_SEED_SOURCES,
     DEPRECATED_GITHUB_SEARCH_URL,
@@ -56,6 +57,7 @@ class PipelineResult:
     raw_archive: dict[str, Any] | None = None
     ai_budgets: dict[str, int] | None = None
     discovery_domains: list[str] | None = None
+    ai_providers: dict[str, dict[str, int]] | None = None
 
 
 def sync_seed_rss_sources(
@@ -169,6 +171,7 @@ def run_pipeline(
     on_after_stage: Callable[[str], None] | None = None,
     seed_defaults: bool = False,
     seed_path: Path | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> PipelineResult:
     """Execute the discovery pipeline stages with bounded Spark quota and crash resume."""
     active_config = config or load_ai_pipeline_config(os.environ)
@@ -221,6 +224,7 @@ def run_pipeline(
             else None
         )
         ai_budgets_dict = dict(ctx.ai_budgets) if ctx is not None else None
+        ai_providers_dict = dict(ctx.get_rate_limiter().telemetry) if ctx is not None else None
         model = PipelineRun.model_validate(
             {
                 "id": run_id,
@@ -232,6 +236,7 @@ def run_pipeline(
                 "quota": quota.to_summary(),
                 "rawArchive": raw_archive_dict,
                 "aiBudgets": ai_budgets_dict,
+                "aiProviders": ai_providers_dict,
                 "discoveryDomains": list(ctx.discovery_domains) if ctx is not None else [],
                 "schemaVersion": CURRENT_RUN_SCHEMA_VERSION,
             }
@@ -245,6 +250,10 @@ def run_pipeline(
         extra={"run_id": run_id, "status": "running", "counts": {"trigger": trigger}},
     )
 
+    limiter = ProviderRateLimiter(
+        active_config,
+        sleep_fn=sleep_fn or time.sleep,
+    )
     ctx = PipelineContext(
         run_id=run_id,
         quota=quota,
@@ -259,7 +268,34 @@ def run_pipeline(
         data_repo_token=resolved_data_tok,
         now=current_time,
         on_before_batch_commit=on_before_batch_commit,
+        ai_rate_limiter=limiter,
     )
+    if resolved_gemini and active_config.ai_provider_startup_check:
+        preflight = check_gemini_model_available(
+            config=active_config,
+            api_key=resolved_gemini,
+            transport=transport,
+        )
+        if not preflight.ok:
+            limiter.gemini_disabled_reason = preflight.detail_code
+            limiter.telemetry["gemini"]["configErrors"] += 1
+            ctx.provider_config_error = True
+            ctx.provider_config_errors.append(f"gemini_startup:{preflight.detail_code}")
+            worker_log.error(
+                "provider_startup_check_failed",
+                extra={
+                    "run_id": run_id,
+                    "status": preflight.reason_code,
+                    "counts": {
+                        "provider": "gemini",
+                        "model": preflight.model,
+                        "detail": preflight.detail_code,
+                        "http_status": preflight.http_status or 0,
+                        "available_count": preflight.available_count,
+                        "sample_models": list(preflight.sample_models),
+                    },
+                },
+            )
 
     any_stage_failed = False
     completed_count = 0
@@ -335,7 +371,15 @@ def run_pipeline(
         raise
 
     failure_rate = _compute_max_failure_rate(stage_dicts)
-    final_status = "completed_with_errors" if any_stage_failed else "completed"
+    if ctx.provider_config_error or any(
+        int(s.get("reasonCodes", {}).get("provider_config_error", 0)) > 0
+        for s in stage_dicts.values()
+    ):
+        final_status = "completed_with_provider_errors"
+    elif any_stage_failed:
+        final_status = "completed_with_errors"
+    else:
+        final_status = "completed"
     append_audit_entry(
         db,
         actor="worker:pipeline",
@@ -363,6 +407,7 @@ def run_pipeline(
             "counts": {
                 "failure_rate": failure_rate,
                 "discovery_domains": list(ctx.discovery_domains),
+                "ai_providers": limiter.telemetry,
                 "reads": quota.reads,
                 "writes": quota.writes,
                 "batched_commits": quota.batched_commits,
@@ -383,4 +428,5 @@ def run_pipeline(
         ),
         ai_budgets=dict(ctx.ai_budgets),
         discovery_domains=list(ctx.discovery_domains),
+        ai_providers=dict(limiter.telemetry),
     )

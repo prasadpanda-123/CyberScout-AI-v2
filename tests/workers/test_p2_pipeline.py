@@ -268,9 +268,8 @@ def test_ssrf_guard_robots_tos_conditionals_and_link_health_offline(
         "::ffff:127.0.0.1",
         "::ffff:169.254.169.254",
     ):
-        def _priv_res(
-            h: str, p: int, type: int = 0, ip: str = private_ip
-        ) -> list[tuple[Any, ...]]:
+
+        def _priv_res(h: str, p: int, type: int = 0, ip: str = private_ip) -> list[tuple[Any, ...]]:
             del h, type
             fam = socket.AF_INET6 if ":" in ip else socket.AF_INET
             return [(fam, socket.SOCK_STREAM, 6, "", (ip, p))]
@@ -629,10 +628,18 @@ def test_link_health_three_day_failures_auto_demotes_published(
             status=200, headers={}, body=rss_xml, final_url="https://one.example.org/feed.xml"
         ),
         "HEAD https://target.example.org/lab": [
-            HttpResponse(status=200, headers={}, body=b"", final_url="https://target.example.org/lab"),
-            HttpResponse(status=500, headers={}, body=b"", final_url="https://target.example.org/lab"),
-            HttpResponse(status=500, headers={}, body=b"", final_url="https://target.example.org/lab"),
-            HttpResponse(status=500, headers={}, body=b"", final_url="https://target.example.org/lab"),
+            HttpResponse(
+                status=200, headers={}, body=b"", final_url="https://target.example.org/lab"
+            ),
+            HttpResponse(
+                status=500, headers={}, body=b"", final_url="https://target.example.org/lab"
+            ),
+            HttpResponse(
+                status=500, headers={}, body=b"", final_url="https://target.example.org/lab"
+            ),
+            HttpResponse(
+                status=500, headers={}, body=b"", final_url="https://target.example.org/lab"
+            ),
         ],
     }
     transport = RecordedFixtureTransport(routes)
@@ -681,9 +688,7 @@ def test_pipeline_workflow_yaml_invariants() -> None:
         for s in run_job["steps"]
     )
     sa_steps = [
-        s
-        for s in run_job["steps"]
-        if "FIREBASE_SERVICE_ACCOUNT_WORKER" in str(s.get("env", {}))
+        s for s in run_job["steps"] if "FIREBASE_SERVICE_ACCOUNT_WORKER" in str(s.get("env", {}))
     ]
     assert len(sa_steps) == 1
 
@@ -928,7 +933,7 @@ def test_legacy_v1_migration_and_full_pipeline_preseeded_emulator(
         if d["verifiedFree"]["state"] == "verified":
             assert can_claim_verified_free(d["verifiedFree"])
     for snap in db.collection("candidates").stream():
-        assert (snap.to_dict() or {})["schemaVersion"] == 3
+        assert (snap.to_dict() or {})["schemaVersion"] == 4
 
     bad_doc = db.collection("opportunities").document(bad_enum_doc["oppId"]).get().to_dict()
     assert bad_doc is not None
@@ -953,24 +958,37 @@ def test_legacy_v1_migration_and_full_pipeline_preseeded_emulator(
 
 
 def test_per_item_isolation_and_failure_threshold_exit_codes() -> None:
-    assert resolve_exit_code(
-        PipelineResult("r1", "completed", {}, 1, 1, 1, failure_rate=0.0, infra_failed=False), 0.20
-    ) == 0
-    assert resolve_exit_code(
-        PipelineResult(
-            "r2", "completed_with_errors", {}, 1, 1, 1, failure_rate=0.15, infra_failed=False
-        ),
-        0.20,
-    ) == 0
-    assert resolve_exit_code(
-        PipelineResult(
-            "r3", "completed_with_errors", {}, 1, 1, 1, failure_rate=0.25, infra_failed=False
-        ),
-        0.20,
-    ) == 1
-    assert resolve_exit_code(
-        PipelineResult("r4", "failed", {}, 1, 1, 1, failure_rate=0.0, infra_failed=True), 0.20
-    ) == 1
+    assert (
+        resolve_exit_code(
+            PipelineResult("r1", "completed", {}, 1, 1, 1, failure_rate=0.0, infra_failed=False),
+            0.20,
+        )
+        == 0
+    )
+    assert (
+        resolve_exit_code(
+            PipelineResult(
+                "r2", "completed_with_errors", {}, 1, 1, 1, failure_rate=0.15, infra_failed=False
+            ),
+            0.20,
+        )
+        == 0
+    )
+    assert (
+        resolve_exit_code(
+            PipelineResult(
+                "r3", "completed_with_errors", {}, 1, 1, 1, failure_rate=0.25, infra_failed=False
+            ),
+            0.20,
+        )
+        == 1
+    )
+    assert (
+        resolve_exit_code(
+            PipelineResult("r4", "failed", {}, 1, 1, 1, failure_rate=0.0, infra_failed=True), 0.20
+        )
+        == 1
+    )
 
     mig = migrate_candidate(
         {
@@ -983,7 +1001,7 @@ def test_per_item_isolation_and_failure_threshold_exit_codes() -> None:
         }
     )
     assert mig.quarantined is True and mig.doc["state"] == "QUARANTINED"
-    assert mig.doc["schemaVersion"] == 3
+    assert mig.doc["schemaVersion"] == 4
 
     # Direct PublishStage isolation: unevidenced 'verified' is quarantined, valid item publishes
     from workers.pipeline.stages import PipelineContext, PublishStage

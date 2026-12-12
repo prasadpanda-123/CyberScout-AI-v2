@@ -46,7 +46,13 @@
     },
     "status": {
       "type": "string",
-      "enum": ["running", "completed", "completed_with_errors", "failed"]
+      "enum": [
+        "running",
+        "completed",
+        "completed_with_errors",
+        "completed_with_provider_errors",
+        "failed"
+      ]
     },
     "quota": {
       "type": ["object", "null"],
@@ -83,6 +89,33 @@
         "firecrawlPages": { "type": "integer", "minimum": 0, "default": 0 }
       }
     },
+    "aiProviders": {
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "calls",
+          "succeeded",
+          "retries",
+          "estimatedPromptTokens",
+          "estimatedCompletionTokens",
+          "observedTokens",
+          "rateLimitHits",
+          "configErrors"
+        ],
+        "properties": {
+          "calls": { "type": "integer", "minimum": 0 },
+          "succeeded": { "type": "integer", "minimum": 0, "default": 0 },
+          "retries": { "type": "integer", "minimum": 0 },
+          "estimatedPromptTokens": { "type": "integer", "minimum": 0 },
+          "estimatedCompletionTokens": { "type": "integer", "minimum": 0 },
+          "observedTokens": { "type": "integer", "minimum": 0 },
+          "rateLimitHits": { "type": "integer", "minimum": 0 },
+          "configErrors": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
     "discoveryDomains": {
       "type": "array",
       "items": { "type": "string" },
@@ -90,8 +123,8 @@
     },
     "schemaVersion": {
       "type": "integer",
-      "minimum": 3,
-      "default": 3
+      "minimum": 4,
+      "default": 4
     }
   }
 }

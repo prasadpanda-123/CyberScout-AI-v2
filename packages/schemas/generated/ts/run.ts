@@ -25,7 +25,7 @@ export interface PipelineRun {
       errors?: string[];
     };
   };
-  status: 'running' | 'completed' | 'completed_with_errors' | 'failed';
+  status: 'running' | 'completed' | 'completed_with_errors' | 'completed_with_provider_errors' | 'failed';
   quota?: {
     reads: number;
     writes: number;
@@ -46,6 +46,18 @@ export interface PipelineRun {
     aiClassifications?: number;
     aiFallbacks?: number;
     firecrawlPages?: number;
+  } | null;
+  aiProviders?: {
+    [k: string]: {
+      calls: number;
+      succeeded: number;
+      retries: number;
+      estimatedPromptTokens: number;
+      estimatedCompletionTokens: number;
+      observedTokens: number;
+      rateLimitHits: number;
+      configErrors: number;
+    };
   } | null;
   discoveryDomains?: string[];
   schemaVersion: number;

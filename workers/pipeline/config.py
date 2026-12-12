@@ -124,10 +124,18 @@ class AiPipelineConfig:
     ai_max_classifications_per_run: int = 25
     ai_prompt_max_input_chars: int = 4000
     ai_request_timeout_seconds: float = 15.0
+    classify_min_text_chars: int = 40
+    ai_provider_startup_check: bool = True
     groq_api_url: str = "https://api.groq.com/openai/v1/chat/completions"
     groq_model: str = "openai/gpt-oss-20b"
+    groq_min_interval_seconds: float = 2.1
+    groq_tpm_budget: int = 8000
+    groq_max_retries: int = 3
+    groq_max_retry_wait_seconds: float = 15.0
+    groq_retry_base_delay_seconds: float = 1.0
+    groq_min_remaining_tokens: int = 1200
     gemini_api_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     # Private cyberscout-data JSONL.gz archiving
     data_repo: str = ""
@@ -195,8 +203,28 @@ def load_ai_pipeline_config(env: Mapping[str, str] | None = None) -> AiPipelineC
         ai_request_timeout_seconds=_parse_float(
             source.get("AI_REQUEST_TIMEOUT_SECONDS"), 15.0, minimum=1.0, maximum=60.0
         ),
+        classify_min_text_chars=_parse_int(
+            source.get("CLASSIFY_MIN_TEXT_CHARS"), 40, minimum=25, maximum=500
+        ),
+        ai_provider_startup_check=_parse_bool(source.get("AI_PROVIDER_STARTUP_CHECK"), True),
         groq_model=str(source.get("GROQ_MODEL") or "openai/gpt-oss-20b").strip(),
-        gemini_model=str(source.get("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
+        groq_min_interval_seconds=_parse_float(
+            source.get("GROQ_MIN_INTERVAL_SECONDS"), 2.1, minimum=0.0, maximum=30.0
+        ),
+        groq_tpm_budget=_parse_int(
+            source.get("GROQ_TPM_BUDGET"), 8000, minimum=500, maximum=1000000
+        ),
+        groq_max_retries=_parse_int(source.get("GROQ_MAX_RETRIES"), 3, minimum=0, maximum=3),
+        groq_max_retry_wait_seconds=_parse_float(
+            source.get("GROQ_MAX_RETRY_WAIT_SECONDS"), 15.0, minimum=0.0, maximum=120.0
+        ),
+        groq_retry_base_delay_seconds=_parse_float(
+            source.get("GROQ_RETRY_BASE_DELAY_SECONDS"), 1.0, minimum=0.0, maximum=10.0
+        ),
+        groq_min_remaining_tokens=_parse_int(
+            source.get("GROQ_MIN_REMAINING_TOKENS"), 1200, minimum=100, maximum=100000
+        ),
+        gemini_model=str(source.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip(),
         data_repo=str(source.get("DATA_REPO") or "").strip(),
         data_repo_max_compressed_bytes=_parse_int(
             source.get("DATA_REPO_MAX_COMPRESSED_BYTES"),
