@@ -19,7 +19,7 @@
     "test:rules": "firebase emulators:exec --only firestore --project demo-cyberscout \"npm test --workspace=tests/rules\""
   },
   "devDependencies": {
-    "firebase-tools": "^15.37.0"
+    "firebase-tools": "^15.39.0"
   },
   "overrides": {
     "@grpc/grpc-js": "^1.14.7"
